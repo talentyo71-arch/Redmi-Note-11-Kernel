@@ -36,9 +36,7 @@ jobs:
 
       - name: Spoof Version 4.19.157 & Apply Fixes
         run: |
-          # Подмена версии ядра на 4.19.157 для совместимости с модулями
           sed -i 's/^SUBLEVEL = .*/SUBLEVEL = 157/' Makefile
-          
           if [ -f drivers/net/wireless/realtek/Kconfig ] && [ ! -f drivers/net/wireless/realtek/rtl8821cu/Kconfig ]; then
             sed -i '/rtl8821cu/d' drivers/net/wireless/realtek/Kconfig
           fi
@@ -60,24 +58,20 @@ jobs:
           make O=out ARCH=arm64 HOSTCC=gcc $DEFCONFIG
           
           # === 1. ОПТИМИЗАЦИЯ FPS И ПЛАВНОСТИ КАРТИНКИ ===
-          # 1000 Гц таймер для мгновенного отклика сенсора и плавных кадров
           scripts/config --file out/.config -e HZ_1000
           scripts/config --file out/.config -d HZ_250
           scripts/config --file out/.config -d HZ_300
           
-          # Быстрый планировщик частот CPU и быстрый ZRAM (LZ4) без фризов при подгрузке текстур
           scripts/config --file out/.config -e CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
           scripts/config --file out/.config -e ZRAM
           scripts/config --file out/.config -e CRYPTO_LZ4
           scripts/config --file out/.config -e ZSMALLOC
           
-          # Стабильный пинг в онлайн-играх (BBR)
           scripts/config --file out/.config -e TCP_CONG_BBR
           scripts/config --file out/.config -e DEFAULT_BBR
           scripts/config --file out/.config --set-str DEFAULT_TCP_CONG "bbr"
           
-          # Отключаем лишнюю отладку ядра, которая ворует FPS и вызывает микрофризы
-          scripts/config --file out/.config -d DEBUG_KERNEL
+          # Отключаем только тяжёлую трассировку (не трогая DEBUG_KERNEL, нужный для BPF_LSM)
           scripts/config --file out/.config -d SCHED_DEBUG
           scripts/config --file out/.config -d FTRACE
           scripts/config --file out/.config -d KPROBES_SANITY_TEST
