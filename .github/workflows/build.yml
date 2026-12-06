@@ -1,0 +1,170 @@
+name: Build Max FPS & Smooth Kernel 4.19.157 (spes/spesn)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Kernel Source
+        uses: actions/checkout@v4
+        with:
+          depth: 1
+          submodules: recursive
+
+      - name: Checkout AnyKernel3
+        uses: actions/checkout@v4
+        with:
+          repository: osm0sis/AnyKernel3
+          path: AnyKernel3
+          depth: 1
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: kernel-spes-fps-157
+          max-size: 1G
+
+      - name: Install Dependencies & Clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache curl flex git libncurses5-dev libssl-dev libxml2-utils python3 zip unzip clang llvm lld binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+
+      - name: Spoof Version 4.19.157 & Apply Fixes
+        run: |
+          # Подмена версии ядра на 4.19.157 для совместимости с модулями
+          sed -i 's/^SUBLEVEL = .*/SUBLEVEL = 157/' Makefile
+          
+          if [ -f drivers/net/wireless/realtek/Kconfig ] && [ ! -f drivers/net/wireless/realtek/rtl8821cu/Kconfig ]; then
+            sed -i '/rtl8821cu/d' drivers/net/wireless/realtek/Kconfig
+          fi
+          find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
+          find . -name "Makefile*" -exec sed -i -E 's/(^|[[:space:]])-Werror([[:space:]]|$)/\1\2/g' {} +
+
+      - name: Configure FPS, Smoothness & Anti-Freeze Defconfig
+        run: |
+          mkdir -p out
+          if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then
+            DEFCONFIG="vendor/spes-perf_defconfig"
+          elif [ -f arch/arm64/configs/vendor/spes_defconfig ]; then
+            DEFCONFIG="vendor/spes_defconfig"
+          else
+            DEFCONFIG=$(find arch/arm64/configs -name "*spes*" | head -n 1 | sed 's|arch/arm64/configs/||')
+          fi
+          echo "Selected defconfig: $DEFCONFIG"
+          
+          make O=out ARCH=arm64 HOSTCC=gcc $DEFCONFIG
+          
+          # === 1. ОПТИМИЗАЦИЯ FPS И ПЛАВНОСТИ КАРТИНКИ ===
+          # 1000 Гц таймер для мгновенного отклика сенсора и плавных кадров
+          scripts/config --file out/.config -e HZ_1000
+          scripts/config --file out/.config -d HZ_250
+          scripts/config --file out/.config -d HZ_300
+          
+          # Быстрый планировщик частот CPU и быстрый ZRAM (LZ4) без фризов при подгрузке текстур
+          scripts/config --file out/.config -e CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
+          scripts/config --file out/.config -e ZRAM
+          scripts/config --file out/.config -e CRYPTO_LZ4
+          scripts/config --file out/.config -e ZSMALLOC
+          
+          # Стабильный пинг в онлайн-играх (BBR)
+          scripts/config --file out/.config -e TCP_CONG_BBR
+          scripts/config --file out/.config -e DEFAULT_BBR
+          scripts/config --file out/.config --set-str DEFAULT_TCP_CONG "bbr"
+          
+          # Отключаем лишнюю отладку ядра, которая ворует FPS и вызывает микрофризы
+          scripts/config --file out/.config -d DEBUG_KERNEL
+          scripts/config --file out/.config -d SCHED_DEBUG
+          scripts/config --file out/.config -d FTRACE
+          scripts/config --file out/.config -d KPROBES_SANITY_TEST
+          
+          # === 2. ОТКЛЮЧЕНИЕ ПРОВЕРКИ ПОДПИСЕЙ МОДУЛЕЙ (.ko) ===
+          scripts/config --file out/.config -d MODULE_SIG_FORCE
+          scripts/config --file out/.config -d MODULE_SIG
+          scripts/config --file out/.config -d MODVERSIONS
+          
+          # === 3. ЗАЩИТА ОТ ЗАВИСАНИЙ НА ANDROID 15 ===
+          scripts/config --file out/.config -d NFC_ST21NFC
+          scripts/config --file out/.config -d NFC_NQ
+          scripts/config --file out/.config -d NFC
+          scripts/config --file out/.config -d LTO
+          scripts/config --file out/.config -d LTO_CLANG
+          scripts/config --file out/.config -d THINLTO
+          scripts/config --file out/.config -d CFI_CLANG
+          scripts/config --file out/.config -d SHADOW_CALL_STACK
+          
+          make O=out ARCH=arm64 HOSTCC=gcc olddefconfig
+
+      - name: Compile Kernel
+        run: |
+          export CCACHE_DIR="$HOME/.ccache"
+          make -j$(nproc --all) O=out \
+            ARCH=arm64 \
+            HOSTCC="ccache gcc" \
+            CC="ccache clang" \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            KCFLAGS="-Wno-error -Wno-unused-but-set-variable -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types"
+
+      - name: Package AnyKernel3 (Image.gz-dtb)
+        run: |
+          rm -rf AnyKernel3/.git AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk AnyKernel3/README.md AnyKernel3/LICENSE
+          
+          if [ -f out/arch/arm64/boot/Image.gz-dtb ]; then
+            cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
+          else
+            gzip -9 -c out/arch/arm64/boot/Image > out/arch/arm64/boot/Image.gz
+            if [ -f out/arch/arm64/boot/dtb ]; then
+              cat out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dtb > AnyKernel3/Image.gz-dtb
+            elif [ -f out/arch/arm64/boot/dtb.img ]; then
+              cat out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dtb.img > AnyKernel3/Image.gz-dtb
+            else
+              cat out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dts/qcom/*.dtb > AnyKernel3/Image.gz-dtb
+            fi
+          fi
+          
+          cat << 'EOF' > AnyKernel3/anykernel.sh
+          properties() { '
+          kernel.string=MaxFPS Kernel 4.19.157 spes/spesn
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=0
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=spes
+          device.name2=spesn
+          supported.versions=14 - 15
+          supported.patchlevels=
+          '; }
+
+          BLOCK=/dev/block/bootdevice/by-name/boot;
+          IS_SLOT_DEVICE=1;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+
+          . tools/ak3-core.sh;
+
+          dump_boot;
+          write_boot;
+          EOF
+          
+          cd AnyKernel3
+          zip -r9 ../Kernel-4.19.157-MaxFPS.zip *
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: maxfps-${{ github.run_number }}
+          name: MaxFPS Kernel 4.19.157 #${{ github.run_number }}
+          files: Kernel-4.19.157-MaxFPS.zip
