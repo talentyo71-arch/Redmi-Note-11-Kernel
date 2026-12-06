@@ -71,11 +71,6 @@ jobs:
           scripts/config --file out/.config -e DEFAULT_BBR
           scripts/config --file out/.config --set-str DEFAULT_TCP_CONG "bbr"
           
-          # Отключаем только тяжёлую трассировку (не трогая DEBUG_KERNEL, нужный для BPF_LSM)
-          scripts/config --file out/.config -d SCHED_DEBUG
-          scripts/config --file out/.config -d FTRACE
-          scripts/config --file out/.config -d KPROBES_SANITY_TEST
-          
           # === 2. ОТКЛЮЧЕНИЕ ПРОВЕРКИ ПОДПИСЕЙ МОДУЛЕЙ (.ko) ===
           scripts/config --file out/.config -d MODULE_SIG_FORCE
           scripts/config --file out/.config -d MODULE_SIG
@@ -162,3 +157,4 @@ jobs:
           tag_name: maxfps-${{ github.run_number }}
           name: MaxFPS Kernel 4.19.157 #${{ github.run_number }}
           files: Kernel-4.19.157-MaxFPS.zip
+          
