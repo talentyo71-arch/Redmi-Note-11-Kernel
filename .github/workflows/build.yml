@@ -1,118 +1,7 @@
-name: Build Bulletproof 4.19.157 MaxBoost Kernel (spes/spesn)
-
-on:
-  workflow_dispatch:
-
-permissions:
-  contents: write
-
-jobs:
-  build:
-    runs-on: ubuntu-22.04
-    steps:
-      - name: Checkout Genuine 4.19.157 Kernel Source
-        uses: actions/checkout@v4
-        with:
-          repository: skena678/kernel_xiaomi_spes
-          path: kernel
-          depth: 1
-          submodules: recursive
-
-      - name: Checkout AnyKernel3
-        uses: actions/checkout@v4
-        with:
-          repository: osm0sis/AnyKernel3
-          path: AnyKernel3
-          depth: 1
-
-      - name: Setup ccache
-        uses: hendrikmuhs/ccache-action@v1.2
-        with:
-          key: kernel-spes-419157-bulletproof-v10
-          max-size: 1G
-
-      - name: Install Dependencies & Clang 15
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache curl flex git libncurses5-dev libssl-dev libxml2-utils python3 zip unzip clang-15 lld-15 llvm-15 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
-          sudo ln -sf /usr/bin/clang-15 /usr/local/bin/clang
-          sudo ln -sf /usr/bin/clang++-15 /usr/local/bin/clang++
-          sudo ln -sf /usr/bin/ld.lld-15 /usr/local/bin/ld.lld
-          sudo ln -sf /usr/bin/llvm-ar-15 /usr/local/bin/llvm-ar
-          sudo ln -sf /usr/bin/llvm-nm-15 /usr/local/bin/llvm-nm
-          sudo ln -sf /usr/bin/llvm-objcopy-15 /usr/local/bin/llvm-objcopy
-          sudo ln -sf /usr/bin/llvm-objdump-15 /usr/local/bin/llvm-objdump
-          sudo ln -sf /usr/bin/llvm-strip-15 /usr/local/bin/llvm-strip
-
-      - name: Apply All Common 4.19.157 Fixes & Bypass Module Sig
-        working-directory: kernel
-        run: |
-          echo "=== ПРОВЕРКА РЕАЛЬНОЙ ВЕРСИИ В MAKEFILE ==="
-          head -n 5 Makefile
-
-          # 1. Очистка git-конфликтов и несуществующих source во всех Kconfig
-          python3 - << 'EOF'
-          import os, re, glob
-
-          for path in glob.glob('**/Kconfig*', recursive=True):
-              if not os.path.isfile(path):
-                  continue
-              with open(path, 'r', encoding='utf-8', errors='ignore') as f:
-                  lines = f.readlines()
-
-              cleaned = []
-              changed = False
-              skip_conflict = False
-
-              for idx, line in enumerate(lines, start=1):
-                  s = line.strip()
-                  if s.startswith('<<<<<<<'):
-                      changed = True
-                      continue
-                  if s.startswith('======='):
-                      skip_conflict = True
-                      changed = True
-                      continue
-                  if s.startswith('>>>>>>>'):
-                      skip_conflict = False
-                      changed = True
-                      continue
-                  if skip_conflict:
-                      changed = True
-                      continue
-
-                  m = re.match(r'^source\s+"([^"]+)"', s)
-                  if m and not os.path.exists(m.group(1)):
-                      print(f"Removed missing Kconfig in {path}:{idx}: {m.group(1)}")
-                      changed = True
-                      continue
-
-                  cleaned.append(line)
-
-              if changed:
-                  with open(path, 'w', encoding='utf-8') as f:
-                      f.writelines(cleaned)
-          EOF
-
-          # 2. Фикс двойного определения yylloc в DTC
-          find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
-
-          # 3. Безопасное отключение -Werror в techpack и драйверах
-          if [ -d techpack ]; then
-            find techpack -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +
-          fi
-          find drivers -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +
-
-          # 4. Жёсткий обход проверки подписи модулей прямо в коде C
-          if [ -f kernel/module.c ]; then
-            sed -i 's/sig_enforce = true/sig_enforce = false/g' kernel/module.c || true
-            sed -i 's/static int module_sig_check(/static int __maybe_unused module_sig_check_orig(/g' kernel/module.c || true
-            sed -i '/module_sig_check_orig(/i static int module_sig_check(struct load_info *info, int flags) { return 0; }' kernel/module.c || true
-          fi
-
       - name: Configure MaxBoost & Driver Compatibility
         working-directory: kernel
         run: |
+          set -x
           rm -rf out
           mkdir -p out
 
@@ -128,50 +17,9 @@ jobs:
           echo "Selected defconfig: $DEFCONFIG"
 
           export CCACHE_DIR="$HOME/.ccache"
-          MAKE_ARGS="O=out ARCH=arm64 HOSTCC=\"ccache gcc\" CC=\"ccache clang\" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM_IAS=0 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-"
+          MAKE_ARGS='O=out ARCH=arm64 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM_IAS=0 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-'
 
-          # Авто-исправление любых ошибок синтаксиса Kconfig при генерации defconfig
-          python3 - << EOF
-          import subprocess, re, os
-
-          cmd = '''make $MAKE_ARGS $DEFCONFIG'''
-          for attempt in range(25):
-              proc = subprocess.run(cmd, shell=True, capture_output=True, text=True)
-              if proc.returncode == 0:
-                  print("defconfig succeeded cleanly!")
-                  break
-              output = proc.stderr + "\n" + proc.stdout
-              print(f"=== Attempt {attempt+1} Kconfig error ===")
-              print(output[-2000:])
-              fixed_any = False
-              for line in output.splitlines():
-                  m = re.search(r'([^\s:]+Kconfig[^\s:]*):(\d+):\s*(.+)$', line.strip())
-                  if m:
-                      fpath, lnum, msg = m.group(1), int(m.group(2)), m.group(3)
-                      while fpath.startswith('../'):
-                          fpath = fpath[3:]
-                      if not os.path.exists(fpath) and '/kernel/' in fpath:
-                          fpath = fpath.split('/kernel/', 1)[1]
-                      if os.path.exists(fpath):
-                          with open(fpath, 'r', encoding='utf-8', errors='ignore') as f:
-                              flines = f.readlines()
-                          if 'missing end statement' in msg:
-                              print(f"Appending endmenu to {fpath}")
-                              flines.append("\nendmenu\n")
-                              fixed_any = True
-                          elif 1 <= lnum <= len(flines):
-                              print(f"Commenting out broken line {lnum} in {fpath}: {flines[lnum-1].strip()}")
-                              flines[lnum-1] = "# AUTO-FIXED: " + flines[lnum-1]
-                              fixed_any = True
-                          if fixed_any:
-                              with open(fpath, 'w', encoding='utf-8') as f:
-                                  f.writelines(flines)
-                              break
-              if not fixed_any:
-                  raise SystemExit("Unrecoverable Kconfig error (see output above)")
-          else:
-              raise SystemExit("Too many Kconfig errors")
-          EOF
+          eval make $MAKE_ARGS $DEFCONFIG
 
           # === 1. ОПТИМИЗАЦИЯ, БУСТ И СЕТЬ ===
           scripts/config --file out/.config -e HZ_1000
@@ -212,4 +60,21 @@ jobs:
           scripts/config --file out/.config -d WERROR
           scripts/config --file out/.config -d RELR
           scripts/config --file out/.config -d LD_DEAD_CODE_DATA_ELIMINATION
-          
+          scripts/config --file out/.config -d BPF_LSM
+          scripts/config --file out/.config -d COMPAT_VDSO
+          scripts/config --file out/.config -d NFC_ST21NFC
+          scripts/config --file out/.config -d NFC_NQ
+          scripts/config --file out/.config -d NFC
+          scripts/config --file out/.config -d LTO
+          scripts/config --file out/.config -d LTO_CLANG
+          scripts/config --file out/.config -d THINLTO
+          scripts/config --file out/.config -d CFI_CLANG
+          scripts/config --file out/.config -d SHADOW_CALL_STACK
+          scripts/config --file out/.config -d KUNIT
+          scripts/config --file out/.config -d KUNIT_ALL_TESTS
+
+          eval make $MAKE_ARGS olddefconfig
+          eval make $MAKE_ARGS syncconfig
+
+          echo "=== ПРОВЕРКА НАСТРОЕК В ИТОГОВОМ .config ==="
+          grep -E "CONFIG_MODULES=|MODULE_SIG|CONFIG_DEBUG_LIST=|CONFIG_KALLSYMS_ALL=|CONFIG_TCP_CONG_BBR=|CONFIG_HZ_1000=" out/.config || true
