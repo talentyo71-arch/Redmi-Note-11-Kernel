@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v15
+          key: kernel-spes-419157-v16
           max-size: 1G
 
       - name: Install Dependencies
@@ -70,7 +70,7 @@ jobs:
                           m = re.match(r"^source\s+\"([^\"]+)\"", s)
                           if m and not os.path.exists(m.group(1)): chg = True; continue
                       out.append(line)
-                  if is_make and chg:
+                  if is_make and "techpack" in path:
                       depth = 0
                       for l in out:
                           st = l.strip()
@@ -79,6 +79,7 @@ jobs:
                       while depth > 0:
                           out.append("\nendif\n")
                           depth -= 1
+                          chg = True
                   if chg:
                       print("Cleaned:", path)
                       open(path, "w", encoding="utf-8").writelines(out)
@@ -115,7 +116,8 @@ jobs:
         working-directory: kernel
         run: |
           export CCACHE_DIR="$HOME/.ccache"
-          make -j$(nproc --all) O=out ARCH=arm64 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM_IAS=0 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- KCFLAGS="-Wno-error -Wno-unused-but-set-variable -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-enum-conversion -Wno-bitwise-instead-of-logical -Wno-single-bit-bitfield-constant-conversion -Wno-sometimes-uninitialized -Wno-uninitialized -Wno-frame-larger-than -Wno-fortify-source -Wno-tautological-compare -Wno-constant-logical-operand -Wno-string-plus-int -Wno-pointer-bool-conversion -Wno-shift-negative-value -Wno-gnu-variable-sized-type-not-at-end"
+          MAKE_CMD='make O=out ARCH=arm64 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM_IAS=0 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- KCFLAGS="-Wno-error -Wno-unused-but-set-variable -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-enum-conversion -Wno-bitwise-instead-of-logical -Wno-single-bit-bitfield-constant-conversion -Wno-sometimes-uninitialized -Wno-uninitialized -Wno-frame-larger-than -Wno-fortify-source -Wno-tautological-compare -Wno-constant-logical-operand -Wno-string-plus-int -Wno-pointer-bool-conversion -Wno-shift-negative-value -Wno-gnu-variable-sized-type-not-at-end"'
+          eval $MAKE_CMD -j$(nproc --all) || { echo "=== SINGLE THREAD ERROR TRACE ==="; eval $MAKE_CMD -j1; }
 
       - name: Pack AnyKernel3 Zip
         run: |
