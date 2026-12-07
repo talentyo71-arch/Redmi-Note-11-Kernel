@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v24
+          key: kernel-spes-419157-v25
           max-size: 1G
 
       - name: Install Dependencies
@@ -101,7 +101,7 @@ jobs:
           echo "Using defconfig: $DEFCONFIG"
           test -n "$DEFCONFIG"
           export CCACHE_DIR="$HOME/.ccache"
-          MAKE_ARGS='O=out ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-'
+          MAKE_ARGS='O=out ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=0 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-'
           eval make $MAKE_ARGS $DEFCONFIG
           scripts/config --file out/.config -e ARM64 -e 64BIT
           scripts/config --file out/.config -e HZ_1000 -d HZ_250 -d HZ_300 -e CPU_FREQ_DEFAULT_GOV_SCHEDUTIL -e ZRAM -e CRYPTO_LZ4 -e ZSMALLOC -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG "bbr"
@@ -123,7 +123,7 @@ jobs:
             ARCH=arm64 \
             SUBARCH=arm64 \
             LLVM=1 \
-            LLVM_IAS=1 \
+            LLVM_IAS=0 \
             HOSTCC="ccache gcc" \
             CC="ccache clang" \
             LD=ld.lld \
