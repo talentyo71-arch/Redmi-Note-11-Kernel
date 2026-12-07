@@ -1,4 +1,4 @@
-name: Build MaxBoost Kernel 4.19.157 (spes/spesn)
+name: Build Neutrino/AKernel 4.19.157 MaxBoost (spes/spesn)
 
 on:
   workflow_dispatch:
@@ -6,15 +6,22 @@ on:
 permissions:
   contents: write
 
+env:
+  # Репозиторий на настоящей базе 4.19.157 (ветка Neutrino/Murali для spes/spesn, Android 12-15)
+  # При желании можно заменить на https://github.com
+  KERNEL_REPO: https://github.com
+
 jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Checkout Kernel Source
-        uses: actions/checkout@v4
-        with:
-          depth: 1
-          submodules: recursive
+      - name: Clone Genuine 4.19.157 Kernel Source
+        run: |
+          git clone --depth=1 "$KERNEL_REPO" kernel
+          cd kernel
+          git submodule update --init --recursive --depth=1 || true
+          echo "=== ПРОВЕРКА РЕАЛЬНОЙ ВЕРСИИ В MAKEFILE ==="
+          head -n 5 Makefile
 
       - name: Checkout AnyKernel3
         uses: actions/checkout@v4
@@ -26,7 +33,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-maxboost-157
+          key: kernel-spes-419157-genuine
           max-size: 1G
 
       - name: Install Dependencies & Clang
@@ -34,40 +41,41 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bc bison build-essential ccache curl flex git libncurses5-dev libssl-dev libxml2-utils python3 zip unzip clang llvm lld binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
 
-      - name: Spoof Version 4.19.157 & Apply Kernel Fixes
+      - name: Apply Compiler Fixes & Bypass Module Signature
+        working-directory: kernel
         run: |
-          # Фиксируем версию 4.19.157
-          sed -i 's/^SUBLEVEL = .*/SUBLEVEL = 157/' Makefile
-          
-          # Фикс битого подмодуля rtl8821cu и лексера DTC
+          # Фикс битого подмодуля rtl8821cu и лексера DTC для современного Clang/GCC
           if [ -f drivers/net/wireless/realtek/Kconfig ] && [ ! -f drivers/net/wireless/realtek/rtl8821cu/Kconfig ]; then
             sed -i '/rtl8821cu/d' drivers/net/wireless/realtek/Kconfig
           fi
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
           find . -name "Makefile*" -exec sed -i -E 's/(^|[[:space:]])-Werror([[:space:]]|$)/\1\2/g' {} +
-          
-          # Жёсткий обход проверки подписи модулей прямо в исходном коде C
+
+          # Жёсткий обход проверки подписи модулей прямо в коде ядра
           if [ -f kernel/module.c ]; then
             sed -i 's/sig_enforce = true/sig_enforce = false/g' kernel/module.c || true
             sed -i 's/static int module_sig_check(/static int __maybe_unused module_sig_check_orig(/g' kernel/module.c || true
             sed -i '/module_sig_check_orig(/i static int module_sig_check(struct load_info *info, int flags) { return 0; }' kernel/module.c || true
           fi
 
-      - name: Configure MaxBoost & Anti-Freeze Defconfig
+      - name: Configure MaxBoost & Driver Compatibility
+        working-directory: kernel
         run: |
           mkdir -p out
           if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then
             DEFCONFIG="vendor/spes-perf_defconfig"
+          elif [ -f arch/arm64/configs/spes-perf_defconfig ]; then
+            DEFCONFIG="spes-perf_defconfig"
           elif [ -f arch/arm64/configs/vendor/spes_defconfig ]; then
             DEFCONFIG="vendor/spes_defconfig"
           else
             DEFCONFIG=$(find arch/arm64/configs -name "*spes*" | head -n 1 | sed 's|arch/arm64/configs/||')
           fi
           echo "Selected defconfig: $DEFCONFIG"
-          
+
           make O=out ARCH=arm64 HOSTCC=gcc $DEFCONFIG
-          
-          # === 1. МАКСИМАЛЬНЫЙ БУСТ, FPS И ПЛАВНОСТЬ ===
+
+          # === 1. ОПТИМИЗАЦИЯ, БУСТ И СЕТЬ (КАК В ТВОЁМ КОНФИГЕ) ===
           scripts/config --file out/.config -e HZ_1000
           scripts/config --file out/.config -d HZ_250
           scripts/config --file out/.config -d HZ_300
@@ -78,8 +86,8 @@ jobs:
           scripts/config --file out/.config -e TCP_CONG_BBR
           scripts/config --file out/.config -e DEFAULT_BBR
           scripts/config --file out/.config --set-str DEFAULT_TCP_CONG "bbr"
-          
-          # === 2. ПОЛНОЕ ОТКЛЮЧЕНИЕ ПРОВЕРКИ ПОДПИСЕЙ ЯДРА И МОДУЛЕЙ ===
+
+          # === 2. ПОЛНОЕ ОТКЛЮЧЕНИЕ ПРОВЕРКИ ПОДПИСЕЙ МОДУЛЕЙ ===
           scripts/config --file out/.config -e MODULES
           scripts/config --file out/.config -e MODULE_UNLOAD
           scripts/config --file out/.config -e MODULE_FORCE_LOAD
@@ -94,13 +102,15 @@ jobs:
           scripts/config --file out/.config -d SYSTEM_TRUSTED_KEYRING
           scripts/config --file out/.config -d SECURITY_LOCKDOWN_LSM
           scripts/config --file out/.config -d SECURITY_LOADPIN
-          
-          # === 3. СИМВОЛЫ ДЛЯ ДРАЙВЕРА eternal_rw (__list_del_entry_valid и др.) ===
+
+          # === 3. СИМВОЛЫ И ДОСТУП К ПАМЯТИ ДЛЯ ДРАЙВЕРА eternal_rw ===
           scripts/config --file out/.config -e DEBUG_LIST
           scripts/config --file out/.config -e KALLSYMS
           scripts/config --file out/.config -e KALLSYMS_ALL
-          
-          # === 4. ЗАЩИТА ОТ ЗАВИСАНИЙ НА ANDROID 15 ===
+          scripts/config --file out/.config -d ARM64_PAN
+          scripts/config --file out/.config -d ARM64_SW_TTBR0_PAN
+
+          # === 4. СТАБИЛЬНОСТЬ НА ANDROID 15 БЕЗ СДВИГА СТРУКТУР ===
           scripts/config --file out/.config -d NFC_ST21NFC
           scripts/config --file out/.config -d NFC_NQ
           scripts/config --file out/.config -d NFC
@@ -109,12 +119,13 @@ jobs:
           scripts/config --file out/.config -d THINLTO
           scripts/config --file out/.config -d CFI_CLANG
           scripts/config --file out/.config -d SHADOW_CALL_STACK
-          
-          make O=out ARCH=arm64 HOSTCC=gcc olddefconfig
-          echo "=== ПРОВЕРКА СИМВОЛОВ В .config ==="
-          grep -E "CONFIG_DEBUG_LIST|CONFIG_MODULES|MODULE_SIG" out/.config || true
 
-      - name: Compile Kernel (Max Optimization)
+          make O=out ARCH=arm64 HOSTCC=gcc olddefconfig
+          echo "=== ПРОВЕРКА НАСТРОЕК В ИТОГОВОМ .config ==="
+          grep -E "CONFIG_MODULES|MODULE_SIG|CONFIG_DEBUG_LIST" out/.config || true
+
+      - name: Compile Kernel
+        working-directory: kernel
         run: |
           export CCACHE_DIR="$HOME/.ccache"
           make -j$(nproc --all) O=out \
@@ -130,28 +141,28 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            KCFLAGS="-O3 -Wno-error -Wno-unused-but-set-variable -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types"
+            KCFLAGS="-Wno-error -Wno-unused-but-set-variable -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types"
 
       - name: Package AnyKernel3 (Image.gz-dtb)
         run: |
           rm -rf AnyKernel3/.git AnyKernel3/modules AnyKernel3/patch AnyKernel3/ramdisk AnyKernel3/README.md AnyKernel3/LICENSE
-          
-          if [ -f out/arch/arm64/boot/Image.gz-dtb ]; then
-            cp out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
+
+          if [ -f kernel/out/arch/arm64/boot/Image.gz-dtb ]; then
+            cp kernel/out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
           else
-            gzip -9 -c out/arch/arm64/boot/Image > out/arch/arm64/boot/Image.gz
-            if [ -f out/arch/arm64/boot/dtb ]; then
-              cat out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dtb > AnyKernel3/Image.gz-dtb
-            elif [ -f out/arch/arm64/boot/dtb.img ]; then
-              cat out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dtb.img > AnyKernel3/Image.gz-dtb
+            gzip -9 -c kernel/out/arch/arm64/boot/Image > kernel/out/arch/arm64/boot/Image.gz
+            if [ -f kernel/out/arch/arm64/boot/dtb ]; then
+              cat kernel/out/arch/arm64/boot/Image.gz kernel/out/arch/arm64/boot/dtb > AnyKernel3/Image.gz-dtb
+            elif [ -f kernel/out/arch/arm64/boot/dtb.img ]; then
+              cat kernel/out/arch/arm64/boot/Image.gz kernel/out/arch/arm64/boot/dtb.img > AnyKernel3/Image.gz-dtb
             else
-              cat out/arch/arm64/boot/Image.gz out/arch/arm64/boot/dts/qcom/*.dtb > AnyKernel3/Image.gz-dtb
+              cat kernel/out/arch/arm64/boot/Image.gz kernel/out/arch/arm64/boot/dts/qcom/*.dtb > AnyKernel3/Image.gz-dtb
             fi
           fi
-          
+
           cat << 'EOF' > AnyKernel3/anykernel.sh
           properties() { '
-          kernel.string=MaxBoost Kernel 4.19.157 (No-Sig) spes/spesn
+          kernel.string=Neutrino-AKernel 4.19.157 MaxBoost (No-Sig) spes/spesn
           do.devicecheck=1
           do.modules=0
           do.systemless=0
@@ -173,16 +184,15 @@ jobs:
           dump_boot;
           write_boot;
           EOF
-          
+
           cd AnyKernel3
-          zip -r9 ../Kernel-4.19.157-MaxBoost.zip *
+          zip -r9 ../Kernel-4.19.157-Neutrino-MaxBoost.zip *
           cd ..
-          unzip -t Kernel-4.19.157-MaxBoost.zip
+          unzip -t Kernel-4.19.157-Neutrino-MaxBoost.zip
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: maxboost-${{ github.run_number }}
-          name: MaxBoost Kernel 4.19.157 #${{ github.run_number }}
-          files: Kernel-4.19.157-MaxBoost.zip
-          
+          tag_name: neutrino-157-${{ github.run_number }}
+          name: Neutrino MaxBoost 4.19.157 #${{ github.run_number }}
+          files: Kernel-4.19.157-Neutrino-MaxBoost.zip
