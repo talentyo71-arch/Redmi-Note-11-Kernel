@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v28
+          key: kernel-spes-419157-v29
           max-size: 1G
 
       - name: Install Dependencies
@@ -61,8 +61,7 @@ jobs:
                       out, chg = [], False
                       is_kconfig = "Kconfig" in fn
                       is_make = fn.startswith(("Makefile", "Kbuild"))
-                      # Для wcd-mbhc-v2, Kconfig и Makefile берем верхнюю ветку конфликта, для остального C-кода нижнюю
-                      keep_bottom = not (is_kconfig or is_make or "wcd-mbhc-v2" in fn)
+                      keep_bottom = not (is_kconfig or is_make or "wcd-mbhc-v2" in fn or "adreno" in fn)
                       in_top = False
                       in_bottom = False
                       for line in lines:
@@ -106,7 +105,6 @@ jobs:
                           open(path, "w", encoding="utf-8").writelines(out)
           '
 
-          # Точечный фикс drivers/gpu/msm/kgsl_drawobj.c (лишний аргумент event и дубль drawobj)
           python3 -c '
           p = "drivers/gpu/msm/kgsl_drawobj.c"
           if __import__("os").path.exists(p):
@@ -119,7 +117,6 @@ jobs:
                       if 685 <= idx <= 705:
                           seen_drawobj_696 = True
                       elif seen_drawobj_696 and 715 <= idx <= 745:
-                          print(f"Removed duplicate drawobj at line {idx}")
                           continue
                   fixed.append(s)
               open(p, "w", encoding="utf-8").writelines(fixed)
@@ -176,7 +173,11 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            KCFLAGS="-w -Wno-error -Wno-unknown-warning-option -Wno-ignored-optimization-argument -ferror-limit=3" 2>&1 | tee build.log || { echo "=== ALL ERRORS ==="; grep -B 1 -A 3 "error:" build.log; exit 1; }
+            KCFLAGS="-w -Wno-error -Wno-unknown-warning-option -Wno-ignored-optimization-argument -ferror-limit=3" 2>&1 | tee build.log || { echo "=== ALL ERRORS ==="; grep -B 3 -A 3 "error:" build.log; exit 1; }
 
       - name: Pack AnyKernel3 Zip
         run: |
+          IMAGE=$(find kernel/out/arch/arm64/boot -name "Image.gz-dtb" -o -name "Image.gz" -o -name "Image" | head -n 1)
+          test -n "$IMAGE"
+          cp "$IMAGE" AnyKernel3/
+          if [ -f kernel/out/arch/arm64/boot/dtbo.img ]; then cp kernel/out/arch/arm64/boot/dtbo.img AnyKernel3/; fi
