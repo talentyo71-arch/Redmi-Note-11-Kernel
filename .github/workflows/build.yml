@@ -185,8 +185,8 @@ jobs:
             -e MODULE_UNLOAD \
             -e MODULE_FORCE_UNLOAD
           make O=out ARCH=arm64 olddefconfig - name: Build Kernel
-         working-directory: kernel
-        run: |
+          working-directory: kernel
+          run: |
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           make -j$(nproc) O=out \
             ARCH=arm64 \
