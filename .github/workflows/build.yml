@@ -150,6 +150,13 @@ jobs:
                           continue
                   out.append(line)
               open(mbhc, "w", encoding="utf-8").writelines(out)
+
+          pil = "drivers/soc/qcom/subsys-pil-tz.c"
+          if os.path.exists(pil):
+              txt = open(pil, encoding="utf-8", errors="ignore").read()
+              txt = txt.replace("last_modem_sfr_reason", "last_ssr_reason")
+              txt = re.sub(r"if\s*\(strnstr\(last_ssr_reason,\s*STR_NV_SIGNATURE_DESTROYED[\s\S]*?\}\n", "", txt)
+              open(pil, "w", encoding="utf-8").write(txt)
           '
 
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
@@ -177,9 +184,7 @@ jobs:
             -e MODULES \
             -e MODULE_UNLOAD \
             -e MODULE_FORCE_UNLOAD
-          make O=out ARCH=arm64 olddefconfig
-
-      - name: Build Kernel
+          make O=out ARCH=arm64 olddefconfig      - name: Build Kernel
         working-directory: kernel
         run: |
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
@@ -208,13 +213,15 @@ jobs:
           sed -i 's/IS_SLOT_DEVICE=0;/IS_SLOT_DEVICE=1;/g' AnyKernel3/anykernel.sh
           ZIP_NAME="Bulletproof-4.19.157-MaxBoost-spes-${{ github.run_number }}.zip"
           cd AnyKernel3
-          zip -r9 "../$ZIP_NAME" * -x .git README.md *placeholder
-          B_ENV
+          zip -r9 "$GITHUB_WORKSPACE/$ZIP_NAME" * -x .git README.md *placeholder
+          echo "OUT_ZIP=$GITHUB_WORKSPACE/$ZIP_NAME" >> $GITHUB_ENV
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: build-${{ github.run_number }}
           name: "Bulletproof 4.19.157 MaxBoost #${{ github.run_number }}"
           files: ${{ env.OUT_ZIP }}
+          
           
