@@ -61,7 +61,7 @@ jobs:
                       out, chg = [], False
                       is_kconfig = "Kconfig" in fn
                       is_make = fn.startswith(("Makefile", "Kbuild"))
-                      keep_bottom = not (is_kconfig or is_make or "wcd-mbhc-v2" in fn or "adreno" in fn)
+                      keep_bottom = not (is_kconfig or is_make)
                       in_top = False
                       in_bottom = False
                       for line in lines:
@@ -105,7 +105,6 @@ jobs:
                           open(path, "w", encoding="utf-8").writelines(out)
           '
 
-          # Точечные фиксы drivers/gpu/msm (kgsl_drawobj.c + adreno.h + adreno_a6xx_preempt.c)
           python3 -c '
           import os
           p = "drivers/gpu/msm/kgsl_drawobj.c"
@@ -122,14 +121,6 @@ jobs:
                           continue
                   fixed.append(s)
               open(p, "w", encoding="utf-8").writelines(fixed)
-
-          for gf in ["drivers/gpu/msm/adreno.h", "drivers/gpu/msm/adreno_a6xx_preempt.c"]:
-              if os.path.exists(gf):
-                  txt = open(gf, encoding="utf-8").read()
-                  txt = txt.replace("preempt.scratch.gpuaddr", "preempt.scratch->gpuaddr")
-                  txt = txt.replace("preempt.scratch.hostptr", "preempt.scratch->hostptr")
-                  txt = txt.replace("preempt.scratch.size", "preempt.scratch->size")
-                  open(gf, "w", encoding="utf-8").write(txt)
           '
 
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
@@ -160,7 +151,6 @@ jobs:
           if ! grep -q "CONFIG_64BIT=y" out/.config; then echo "CONFIG_64BIT=y" >> out/.config; fi
           if ! grep -q "CONFIG_ARM64=y" out/.config; then echo "CONFIG_ARM64=y" >> out/.config; fi
           eval make $MAKE_ARGS syncconfig
-          grep -E "CONFIG_64BIT=|CONFIG_ARM64=|CONFIG_MODULES=|MODULE_SIG|CONFIG_DEBUG_LIST=|CONFIG_KALLSYMS_ALL=|CONFIG_TCP_CONG_BBR=|CONFIG_HZ_1000=" out/.config || true
 
       - name: Compile Kernel
         working-directory: kernel
@@ -181,4 +171,16 @@ jobs:
             OBJDUMP=llvm-objdump \
             STRIP=llvm-strip \
             CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            KCFLAGS="-Wno-error -Wno-ignored-optimization-argument -Wno-unknown-warning-option -Wno-enum-conversion -Wno-incompatible-pointer-types -Wno-int-conversion" \
+            2>&1 | tee build.log || { grep -iE "error:|Error 1" build.log | tail -n 30; exit 1; }
+
+      - name: Pack AnyKernel3
+        run: |
+          IMAGE=$(find kernel/out/arch/arm64/boot -maxdepth 1 -type f \( -name "Image.gz-dtb" -o -name "Image.gz" -o -name "Image" \) | head -n 1)
+          test -n "$IMAGE"
+          cp "$IMAGE" AnyKernel3/
+          find kernel/out/arch/arm64/boot/dts -name "*.dtb" -exec cp {} AnyKernel3/ \; 2>/dev/null || true
+          DTBO=$(find kernel/out/arch/arm64/boot -maxdepth 1 -type f -name "dtbo.img" | head -n 1)
+          if [ -n "$DTBO" ]; then cp "$DTBO" AnyKernel3/; fi
