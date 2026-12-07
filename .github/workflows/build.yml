@@ -1,4 +1,4 @@
-name: Build Neutrino Kernel MaxBoost (spes/spesn)
+name: Build Bulletproof 4.19.157 MaxBoost Kernel (spes/spesn)
 
 on:
   workflow_dispatch:
@@ -10,13 +10,12 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Clone Neutrino Kernel Source
-        run: |
-          git clone --depth=1 https://github.com kernel
-          cd kernel
-          git submodule update --init --recursive --depth=1 || true
-          echo "=== ПРОВЕРКА РЕАЛЬНОЙ ВЕРСИИ В MAKEFILE ==="
-          head -n 5 Makefile
+      - name: Checkout Genuine 4.19.157 Kernel Source
+        uses: actions/checkout@v4
+        with:
+          repository: skena678/kernel_xiaomi_spes
+          path: kernel
+          depth: 1
 
       - name: Checkout AnyKernel3
         uses: actions/checkout@v4
@@ -28,27 +27,40 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-neutrino-clang18
+          key: kernel-spes-419157-bulletproof
           max-size: 1G
 
-      - name: Install Dependencies & AOSP Clang 18
+      - name: Install Dependencies & Clang 15
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache curl flex git libncurses5-dev libssl-dev libxml2-utils python3 zip unzip wget tar zstd binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
-          
-          mkdir -p clang
-          wget -q https://googlesource.com -O clang.tar.gz
-          tar -xzf clang.tar.gz -C clang
-          rm -f clang.tar.gz
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache curl flex git libncurses5-dev libssl-dev libxml2-utils python3 zip unzip clang-15 lld-15 llvm-15 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+          sudo ln -sf /usr/bin/clang-15 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/clang++-15 /usr/local/bin/clang++
+          sudo ln -sf /usr/bin/ld.lld-15 /usr/local/bin/ld.lld
+          sudo ln -sf /usr/bin/llvm-ar-15 /usr/local/bin/llvm-ar
+          sudo ln -sf /usr/bin/llvm-nm-15 /usr/local/bin/llvm-nm
+          sudo ln -sf /usr/bin/llvm-objcopy-15 /usr/local/bin/llvm-objcopy
+          sudo ln -sf /usr/bin/llvm-objdump-15 /usr/local/bin/llvm-objdump
+          sudo ln -sf /usr/bin/llvm-strip-15 /usr/local/bin/llvm-strip
 
-      - name: Apply Compiler Fixes & Bypass Module Signature
+      - name: Apply All Common 4.19.157 Fixes & Bypass Module Sig
         working-directory: kernel
         run: |
-          # Фикс лексера DTC и отключение -Werror во всех Makefile
-          find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
-          find . -name "Makefile*" -exec sed -i -E 's/(^|[[:space:]])-Werror([[:space:]]|$)/\1\2/g' {} +
+          echo "=== ПРОВЕРКА РЕАЛЬНОЙ ВЕРСИИ В MAKEFILE ==="
+          head -n 5 Makefile
 
-          # Жёсткий обход проверки подписи модулей прямо в коде ядра
+          # 1. Фикс битого подмодуля rtl8821cu (если отсутствует папка)
+          if [ -f drivers/net/wireless/realtek/Kconfig ] && [ ! -f drivers/net/wireless/realtek/rtl8821cu/Kconfig ]; then
+            sed -i '/rtl8821cu/d' drivers/net/wireless/realtek/Kconfig
+          fi
+
+          # 2. Фикс двойного определения yylloc в DTC
+          find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
+
+          # 3. Полное удаление -Werror из всех Makefile и Kbuild в ядре и techpack
+          find . -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i -E 's/(^|[[:space:]])-Werror(=[^[:space:]]*)?([[:space:]]|$)/\1\3/g' {} +
+
+          # 4. Жёсткий обход проверки подписи модулей прямо в коде C
           if [ -f kernel/module.c ]; then
             sed -i 's/sig_enforce = true/sig_enforce = false/g' kernel/module.c || true
             sed -i 's/static int module_sig_check(/static int __maybe_unused module_sig_check_orig(/g' kernel/module.c || true
@@ -58,7 +70,6 @@ jobs:
       - name: Configure MaxBoost & Driver Compatibility
         working-directory: kernel
         run: |
-          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
           mkdir -p out
 
           if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then
@@ -72,7 +83,7 @@ jobs:
           fi
           echo "Selected defconfig: $DEFCONFIG"
 
-          make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 $DEFCONFIG
+          make O=out ARCH=arm64 HOSTCC=gcc $DEFCONFIG
 
           # === 1. ОПТИМИЗАЦИЯ, БУСТ И СЕТЬ ===
           scripts/config --file out/.config -e HZ_1000
@@ -109,7 +120,9 @@ jobs:
           scripts/config --file out/.config -d ARM64_PAN
           scripts/config --file out/.config -d ARM64_SW_TTBR0_PAN
 
-          # === 4. СТАБИЛЬНОСТЬ НА ANDROID 15 БЕЗ ОШИБОК ЛИНКОВКИ ===
+          # === 4. ФИКСЫ ОШИБОК ЛИНКОВКИ И СТАБИЛЬНОСТЬ НА ANDROID 15 ===
+          scripts/config --file out/.config -d BPF_LSM
+          scripts/config --file out/.config -d COMPAT_VDSO
           scripts/config --file out/.config -d NFC_ST21NFC
           scripts/config --file out/.config -d NFC_NQ
           scripts/config --file out/.config -d NFC
@@ -119,24 +132,29 @@ jobs:
           scripts/config --file out/.config -d CFI_CLANG
           scripts/config --file out/.config -d SHADOW_CALL_STACK
 
-          make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 olddefconfig
+          make O=out ARCH=arm64 HOSTCC=gcc olddefconfig
           echo "=== ПРОВЕРКА НАСТРОЕК В ИТОГОВОМ .config ==="
           grep -E "CONFIG_MODULES|MODULE_SIG|CONFIG_DEBUG_LIST" out/.config || true
 
       - name: Compile Kernel
         working-directory: kernel
         run: |
-          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
           export CCACHE_DIR="$HOME/.ccache"
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
+            HOSTCC="ccache gcc" \
             CC="ccache clang" \
-            LLVM=1 \
-            LLVM_IAS=1 \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            LLVM_IAS=0 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            KCFLAGS="-Wno-error -Wno-unused-but-set-variable -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types"
+            KCFLAGS="-Wno-error -Wno-unused-but-set-variable -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-enum-conversion -Wno-bitwise-instead-of-logical -Wno-single-bit-bitfield-constant-conversion -Wno-cast-function-type-strict -Wno-gnu-variable-sized-type-not-at-end -Wno-tautological-compare -Wno-pointer-bool-conversion -Wno-frame-larger-than"
 
       - name: Package AnyKernel3 (Image.gz-dtb)
         run: |
@@ -157,7 +175,7 @@ jobs:
 
           cat << 'EOF' > AnyKernel3/anykernel.sh
           properties() { '
-          kernel.string=Neutrino Kernel MaxBoost (No-Sig) spes/spesn
+          kernel.string=MaxBoost Kernel 4.19.157 (No-Sig) spes/spesn
           do.devicecheck=1
           do.modules=0
           do.systemless=0
@@ -181,14 +199,14 @@ jobs:
           EOF
 
           cd AnyKernel3
-          zip -r9 ../Kernel-Neutrino-MaxBoost.zip *
+          zip -r9 ../Kernel-4.19.157-MaxBoost.zip *
           cd ..
-          unzip -t Kernel-Neutrino-MaxBoost.zip
+          unzip -t Kernel-4.19.157-MaxBoost.zip
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: neutrino-${{ github.run_number }}
-          name: Neutrino MaxBoost #${{ github.run_number }}
-          files: Kernel-Neutrino-MaxBoost.zip
+          tag_name: maxboost-157-${{ github.run_number }}
+          name: MaxBoost Kernel 4.19.157 #${{ github.run_number }}
+          files: Kernel-4.19.157-MaxBoost.zip
           
