@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v18
+          key: kernel-spes-419157-v19
           max-size: 1G
 
       - name: Install Dependencies
@@ -113,8 +113,21 @@ jobs:
         working-directory: kernel
         run: |
           export CCACHE_DIR="$HOME/.ccache"
-          MAKE_CMD='make O=out ARCH=arm64 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM_IAS=0 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- KCFLAGS="-Wno-unknown-warning-option -Wno-error -Wno-unused-but-set-variable -Wno-unused-variable -Wno-unused-function -Wno-unused-value -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-enum-conversion -Wno-bitwise-instead-of-logical -Wno-bitfield-constant-conversion -Wno-sometimes-uninitialized -Wno-uninitialized -Wno-frame-larger-than -Wno-fortify-source -Wno-tautological-compare -Wno-constant-logical-operand -Wno-string-plus-int -Wno-pointer-bool-conversion -Wno-shift-negative-value -Wno-gnu-variable-sized-type-not-at-end -Wno-address-of-packed-member -Wno-format -Wno-format-security -Wno-return-type -Wno-parentheses -Wno-switch -Wno-dangling-else -Wno-sizeof-pointer-memaccess -Wno-void-pointer-to-int-cast -Wno-int-to-void-pointer-cast -Wno-section"'
-          eval $MAKE_CMD -j$(nproc --all) || { echo "=== SINGLE THREAD ERROR TRACE ==="; eval $MAKE_CMD -j1; }
+          make -j$(nproc --all) O=out \
+            ARCH=arm64 \
+            HOSTCC="ccache gcc" \
+            CC="ccache clang" \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            LLVM_IAS=0 \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            KCFLAGS="-std=gnu89 -Wno-unknown-warning-option -Wno-error -Wno-unused-but-set-variable -Wno-unused-variable -Wno-unused-function -Wno-unused-value -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-enum-conversion -Wno-bitwise-instead-of-logical -Wno-bitfield-constant-conversion -Wno-sometimes-uninitialized -Wno-uninitialized -Wno-frame-larger-than -Wno-fortify-source -Wno-tautological-compare -Wno-constant-logical-operand -Wno-string-plus-int -Wno-pointer-bool-conversion -Wno-shift-negative-value -Wno-gnu-variable-sized-type-not-at-end -Wno-address-of-packed-member -Wno-format -Wno-format-security -Wno-return-type -Wno-parentheses -Wno-switch -Wno-dangling-else -Wno-sizeof-pointer-memaccess -Wno-void-pointer-to-int-cast -Wno-int-to-void-pointer-cast -Wno-section"
 
       - name: Pack AnyKernel3 Zip
         run: |
