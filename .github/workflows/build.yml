@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v13
+          key: kernel-spes-419157-v14
           max-size: 1G
 
       - name: Install Dependencies
@@ -48,21 +48,30 @@ jobs:
         working-directory: kernel
         run: |
           python3 -c '
-          import os, re, glob
-          for path in glob.glob("**/Kconfig*", recursive=True):
-              if not os.path.isfile(path): continue
-              lines = open(path, encoding="utf-8", errors="ignore").readlines()
-              out, skip, chg = [], False, False
-              for line in lines:
-                  s = line.strip()
-                  if s.startswith("<<<<<<<"): chg = True; continue
-                  if s.startswith("======="): skip = True; chg = True; continue
-                  if s.startswith(">>>>>>>"): skip = False; chg = True; continue
-                  if skip: chg = True; continue
-                  m = re.match(r"^source\s+\"([^\"]+)\"", s)
-                  if m and not os.path.exists(m.group(1)): chg = True; continue
-                  out.append(line)
-              if chg: open(path, "w", encoding="utf-8").writelines(out)
+          import os, re
+          for root, dirs, files in os.walk("."):
+              if ".git" in dirs: dirs.remove(".git")
+              for fn in files:
+                  path = os.path.join(root, fn)
+                  try:
+                      lines = open(path, encoding="utf-8", errors="ignore").readlines()
+                  except Exception:
+                      continue
+                  out, skip, chg = [], False, False
+                  is_kconfig = "Kconfig" in fn
+                  for line in lines:
+                      s = line.strip()
+                      if s.startswith("<<<<<<<"): chg = True; continue
+                      if s.startswith("======="): skip = True; chg = True; continue
+                      if s.startswith(">>>>>>>"): skip = False; chg = True; continue
+                      if skip: chg = True; continue
+                      if is_kconfig:
+                          m = re.match(r"^source\s+\"([^\"]+)\"", s)
+                          if m and not os.path.exists(m.group(1)): chg = True; continue
+                      out.append(line)
+                  if chg:
+                      print("Cleaned:", path)
+                      open(path, "w", encoding="utf-8").writelines(out)
           '
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
           if [ -d techpack ]; then find techpack -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +; fi
@@ -78,7 +87,6 @@ jobs:
         run: |
           set -x
           rm -rf out && mkdir -p out
-          ls -la arch/arm64/configs/ arch/arm64/configs/vendor/ || true
           if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then DEFCONFIG="vendor/spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes-perf_defconfig ]; then DEFCONFIG="spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes_defconfig ]; then DEFCONFIG="spes_defconfig"; elif [ -f arch/arm64/configs/vendor/spes_defconfig ]; then DEFCONFIG="vendor/spes_defconfig"; else DEFCONFIG=$(find arch/arm64/configs -type f -name "*spes*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
           if [ -z "$DEFCONFIG" ]; then DEFCONFIG=$(find arch/arm64/configs -type f -name "*bengal*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
           test -n "$DEFCONFIG"
