@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-bulletproof-v6
+          key: kernel-spes-419157-bulletproof-v8
           max-size: 1G
 
       - name: Install Dependencies & Clang 15
@@ -50,7 +50,10 @@ jobs:
           echo "=== ПРОВЕРКА РЕАЛЬНОЙ ВЕРСИИ В MAKEFILE ==="
           head -n 5 Makefile
 
-          # 1. Полный автоматический ремонт всех Kconfig (конфликты git, дублирующиеся ветки слияния, битые source, лишние endmenu)
+          # 1. Безопасный ремонт всех Kconfig:
+          #    - убираем маркеры git-конфликтов (оставляя верхнюю ветку)
+          #    - убираем source на отсутствующие файлы
+          #    - НЕ ломаем help-блоки и не дописываем лишние endmenu в конец файлов
           python3 - << 'EOF'
           import os, re, glob
 
@@ -62,7 +65,7 @@ jobs:
 
               cleaned = []
               changed = False
-              in_second_conflict_half = False
+              skip_conflict = False
 
               for idx, line in enumerate(lines, start=1):
                   s = line.strip()
@@ -71,14 +74,14 @@ jobs:
                       changed = True
                       continue
                   if s.startswith('======='):
-                      in_second_conflict_half = True
+                      skip_conflict = True
                       changed = True
                       continue
                   if s.startswith('>>>>>>>'):
-                      in_second_conflict_half = False
+                      skip_conflict = False
                       changed = True
                       continue
-                  if in_second_conflict_half:
+                  if skip_conflict:
                       changed = True
                       continue
 
@@ -88,12 +91,15 @@ jobs:
                       changed = True
                       continue
 
-                  if path == 'drivers/Kconfig' and idx == 239 and s == 'endmenu':
-                      print(f"Removed broken endmenu at {path}:{idx}")
-                      changed = True
-                      continue
-
                   cleaned.append(line)
+
+              # В drivers/Kconfig после вырезания битых source часто остаются два подряд идущих endmenu перед EOF
+              if path == 'drivers/Kconfig':
+                  non_empty = [i for i, l in enumerate(cleaned) if l.strip() and not l.strip().startswith('#')]
+                  if len(non_empty) >= 2 and cleaned[non_empty[-1]].strip() == 'endmenu' and cleaned[non_empty[-2]].strip() == 'endmenu':
+                      print("Removed duplicate trailing endmenu in drivers/Kconfig")
+                      cleaned.pop(non_empty[-1])
+                      changed = True
 
               if changed:
                   with open(path, 'w', encoding='utf-8') as f:
@@ -103,7 +109,7 @@ jobs:
           # 2. Фикс двойного определения yylloc в DTC
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
 
-          # 3. Безопасное отключение -Werror только в techpack и драйверах (без поломки переносов строк)
+          # 3. Безопасное отключение -Werror в techpack и драйверах
           if [ -d techpack ]; then
             find techpack -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +
           fi
@@ -190,8 +196,9 @@ jobs:
           scripts/config --file out/.config -d KUNIT_ALL_TESTS
 
           make $MAKE_ARGS olddefconfig
+
           echo "=== ПРОВЕРКА НАСТРОЕК В ИТОГОВОМ .config ==="
-          grep -E "CONFIG_MODULES|MODULE_SIG|CONFIG_DEBUG_LIST|CONFIG_RELR" out/.config || true
+          grep -E "CONFIG_MODULES=|MODULE_SIG|CONFIG_DEBUG_LIST=|CONFIG_KALLSYMS_ALL=|CONFIG_TCP_CONG_BBR=|CONFIG_HZ_1000=" out/.config || true
 
       - name: Compile Kernel
         working-directory: kernel
@@ -209,6 +216,3 @@ jobs:
             STRIP=llvm-strip \
             LLVM_IAS=0 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            
