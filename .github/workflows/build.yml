@@ -159,9 +159,10 @@ jobs:
             sed -i 's/static int module_sig_check(/static int __maybe_unused module_sig_check_orig(/g' kernel/module.c || true
             sed -i '/module_sig_check_orig(/i static int module_sig_check(struct load_info *info, int flags) { return 0; }' kernel/module.c || true
           fi
-                - name: Configure Kernel
-         working-directory: kernel
-       run: |
+
+      - name: Configure Kernel
+        working-directory: kernel
+        run: |
           rm -rf out && mkdir -p out
           if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then DEFCONFIG="vendor/spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes-perf_defconfig ]; then DEFCONFIG="spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes_defconfig ]; then DEFCONFIG="spes_defconfig"; elif [ -f arch/arm64/configs/vendor/spes_defconfig ]; then DEFCONFIG="vendor/spes_defconfig"; else DEFCONFIG=$(find arch/arm64/configs -type f -name "*spes*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
           if [ -z "$DEFCONFIG" ]; then DEFCONFIG=$(find arch/arm64/configs -type f -name "*bengal*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
@@ -208,7 +209,7 @@ jobs:
           ZIP_NAME="Bulletproof-4.19.157-MaxBoost-spes-${{ github.run_number }}.zip"
           cd AnyKernel3
           zip -r9 "../$ZIP_NAME" * -x .git README.md *placeholder
-          echo "OUT_ZIP=$ZIP_NAME" >> $GITHUB_ENV
+          B_ENV
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
