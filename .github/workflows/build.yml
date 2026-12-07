@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v26
+          key: kernel-spes-419157-v27
           max-size: 1G
 
       - name: Install Dependencies
@@ -61,8 +61,6 @@ jobs:
                       out, chg = [], False
                       is_kconfig = "Kconfig" in fn
                       is_make = fn.startswith(("Makefile", "Kbuild"))
-                      # Для C/H файлов при git-конфликте берем НИЖНЮЮ (новую) ветку (между ======= и >>>>>>>)
-                      # Для Kconfig/Makefile берем ВЕРХНЮЮ ветку
                       keep_bottom = not (is_kconfig or is_make)
                       in_top = False
                       in_bottom = False
@@ -157,7 +155,7 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            KCFLAGS="-Wno-error -ferror-limit=3" 2>&1 | tee build.log || { echo "=== FIRST ERRORS ==="; grep -B 2 -A 4 "error:" build.log | head -n 30; exit 1; }
+            KCFLAGS="-w -Wno-error -Wno-unknown-warning-option -Wno-ignored-optimization-argument -ferror-limit=3" 2>&1 | tee build.log || { echo "=== REAL ERRORS ==="; grep -B 1 -A 4 "error:" build.log | head -n 40; exit 1; }
 
       - name: Pack AnyKernel3 Zip
         run: |
