@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v29
+          key: kernel-spes-419157-v30
           max-size: 1G
 
       - name: Install Dependencies
@@ -105,9 +105,11 @@ jobs:
                           open(path, "w", encoding="utf-8").writelines(out)
           '
 
+          # Точечные фиксы drivers/gpu/msm (kgsl_drawobj.c + adreno.h + adreno_a6xx_preempt.c)
           python3 -c '
+          import os
           p = "drivers/gpu/msm/kgsl_drawobj.c"
-          if __import__("os").path.exists(p):
+          if os.path.exists(p):
               lines = open(p, encoding="utf-8").readlines()
               fixed = []
               seen_drawobj_696 = False
@@ -120,6 +122,14 @@ jobs:
                           continue
                   fixed.append(s)
               open(p, "w", encoding="utf-8").writelines(fixed)
+
+          for gf in ["drivers/gpu/msm/adreno.h", "drivers/gpu/msm/adreno_a6xx_preempt.c"]:
+              if os.path.exists(gf):
+                  txt = open(gf, encoding="utf-8").read()
+                  txt = txt.replace("preempt.scratch.gpuaddr", "preempt.scratch->gpuaddr")
+                  txt = txt.replace("preempt.scratch.hostptr", "preempt.scratch->hostptr")
+                  txt = txt.replace("preempt.scratch.size", "preempt.scratch->size")
+                  open(gf, "w", encoding="utf-8").write(txt)
           '
 
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
@@ -171,13 +181,4 @@ jobs:
             OBJDUMP=llvm-objdump \
             STRIP=llvm-strip \
             CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            KCFLAGS="-w -Wno-error -Wno-unknown-warning-option -Wno-ignored-optimization-argument -ferror-limit=3" 2>&1 | tee build.log || { echo "=== ALL ERRORS ==="; grep -B 3 -A 3 "error:" build.log; exit 1; }
-
-      - name: Pack AnyKernel3 Zip
-        run: |
-          IMAGE=$(find kernel/out/arch/arm64/boot -name "Image.gz-dtb" -o -name "Image.gz" -o -name "Image" | head -n 1)
-          test -n "$IMAGE"
-          cp "$IMAGE" AnyKernel3/
-          if [ -f kernel/out/arch/arm64/boot/dtbo.img ]; then cp kernel/out/arch/arm64/boot/dtbo.img AnyKernel3/; fi
+            CROSS_COMPILE=aarch64-linux
