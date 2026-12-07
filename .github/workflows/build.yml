@@ -46,9 +46,11 @@ jobs:
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
           find . -name "Makefile*" -exec sed -i -E 's/(^|[[:space:]])-Werror([[:space:]]|$)/\1\2/g' {} +
           
-          # Жёсткий обход проверки подписи модулей в коде ядра (если включено в исходниках)
+          # Жёсткий обход проверки подписи модулей прямо в исходном коде C
           if [ -f kernel/module.c ]; then
             sed -i 's/sig_enforce = true/sig_enforce = false/g' kernel/module.c || true
+            sed -i 's/static int module_sig_check(/static int __maybe_unused module_sig_check_orig(/g' kernel/module.c || true
+            sed -i '/module_sig_check_orig(/i static int module_sig_check(struct load_info *info, int flags) { return 0; }' kernel/module.c || true
           fi
 
       - name: Configure MaxBoost & Anti-Freeze Defconfig
@@ -78,6 +80,10 @@ jobs:
           scripts/config --file out/.config --set-str DEFAULT_TCP_CONG "bbr"
           
           # === 2. ПОЛНОЕ ОТКЛЮЧЕНИЕ ПРОВЕРКИ ПОДПИСЕЙ ЯДРА И МОДУЛЕЙ ===
+          scripts/config --file out/.config -e MODULES
+          scripts/config --file out/.config -e MODULE_UNLOAD
+          scripts/config --file out/.config -e MODULE_FORCE_LOAD
+          scripts/config --file out/.config -e MODULE_FORCE_UNLOAD
           scripts/config --file out/.config -d MODULE_SIG
           scripts/config --file out/.config -d MODULE_SIG_FORCE
           scripts/config --file out/.config -d MODULE_SIG_ALL
@@ -86,6 +92,8 @@ jobs:
           scripts/config --file out/.config -d MODULE_SIG_SHA512
           scripts/config --file out/.config -d MODVERSIONS
           scripts/config --file out/.config -d SYSTEM_TRUSTED_KEYRING
+          scripts/config --file out/.config -d SECURITY_LOCKDOWN_LSM
+          scripts/config --file out/.config -d SECURITY_LOADPIN
           
           # === 3. ЗАЩИТА ОТ ЗАВИСАНИЙ НА ANDROID 15 (FTRACE СОХРАНЁН ДЛЯ BPF) ===
           scripts/config --file out/.config -d NFC_ST21NFC
@@ -98,6 +106,8 @@ jobs:
           scripts/config --file out/.config -d SHADOW_CALL_STACK
           
           make O=out ARCH=arm64 HOSTCC=gcc olddefconfig
+          echo "=== ПРОВЕРКА НАСТРОЕК МОДУЛЕЙ ==="
+          grep -E "CONFIG_MODULES|MODULE_SIG|MODVERSIONS" out/.config || true
 
       - name: Compile Kernel (Max Optimization)
         run: |
@@ -170,4 +180,3 @@ jobs:
           tag_name: maxboost-${{ github.run_number }}
           name: MaxBoost Kernel 4.19.157 #${{ github.run_number }}
           files: Kernel-4.19.157-MaxBoost.zip
-          
