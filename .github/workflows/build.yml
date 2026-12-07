@@ -1,4 +1,4 @@
-name: Build Max FPS & Smooth Kernel 4.19.157 (spes/spesn)
+name: Build MaxBoost Kernel 4.19.157 (spes/spesn)
 
 on:
   workflow_dispatch:
@@ -26,7 +26,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-fps-157
+          key: kernel-spes-maxboost-157
           max-size: 1G
 
       - name: Install Dependencies & Clang
@@ -34,16 +34,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bc bison build-essential ccache curl flex git libncurses5-dev libssl-dev libxml2-utils python3 zip unzip clang llvm lld binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
 
-      - name: Spoof Version 4.19.157 & Apply Fixes
+      - name: Spoof Version 4.19.157 & Apply Kernel Fixes
         run: |
+          # Фиксируем версию 4.19.157
           sed -i 's/^SUBLEVEL = .*/SUBLEVEL = 157/' Makefile
+          
+          # Фикс битого подмодуля rtl8821cu и лексера DTC
           if [ -f drivers/net/wireless/realtek/Kconfig ] && [ ! -f drivers/net/wireless/realtek/rtl8821cu/Kconfig ]; then
             sed -i '/rtl8821cu/d' drivers/net/wireless/realtek/Kconfig
           fi
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
           find . -name "Makefile*" -exec sed -i -E 's/(^|[[:space:]])-Werror([[:space:]]|$)/\1\2/g' {} +
+          
+          # Жёсткий обход проверки подписи модулей в коде ядра (если включено в исходниках)
+          if [ -f kernel/module.c ]; then
+            sed -i 's/sig_enforce = true/sig_enforce = false/g' kernel/module.c || true
+          fi
 
-      - name: Configure FPS, Smoothness & Anti-Freeze Defconfig
+      - name: Configure MaxBoost & Anti-Freeze Defconfig
         run: |
           mkdir -p out
           if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then
@@ -57,26 +65,29 @@ jobs:
           
           make O=out ARCH=arm64 HOSTCC=gcc $DEFCONFIG
           
-          # === 1. ОПТИМИЗАЦИЯ FPS И ПЛАВНОСТИ КАРТИНКИ ===
+          # === 1. МАКСИМАЛЬНЫЙ БУСТ, FPS И ПЛАВНОСТЬ ===
           scripts/config --file out/.config -e HZ_1000
           scripts/config --file out/.config -d HZ_250
           scripts/config --file out/.config -d HZ_300
-          
           scripts/config --file out/.config -e CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
           scripts/config --file out/.config -e ZRAM
           scripts/config --file out/.config -e CRYPTO_LZ4
           scripts/config --file out/.config -e ZSMALLOC
-          
           scripts/config --file out/.config -e TCP_CONG_BBR
           scripts/config --file out/.config -e DEFAULT_BBR
           scripts/config --file out/.config --set-str DEFAULT_TCP_CONG "bbr"
           
-          # === 2. ОТКЛЮЧЕНИЕ ПРОВЕРКИ ПОДПИСЕЙ МОДУЛЕЙ (.ko) ===
-          scripts/config --file out/.config -d MODULE_SIG_FORCE
+          # === 2. ПОЛНОЕ ОТКЛЮЧЕНИЕ ПРОВЕРКИ ПОДПИСЕЙ ЯДРА И МОДУЛЕЙ ===
           scripts/config --file out/.config -d MODULE_SIG
+          scripts/config --file out/.config -d MODULE_SIG_FORCE
+          scripts/config --file out/.config -d MODULE_SIG_ALL
+          scripts/config --file out/.config -d MODULE_SIG_SHA1
+          scripts/config --file out/.config -d MODULE_SIG_SHA256
+          scripts/config --file out/.config -d MODULE_SIG_SHA512
           scripts/config --file out/.config -d MODVERSIONS
+          scripts/config --file out/.config -d SYSTEM_TRUSTED_KEYRING
           
-          # === 3. ЗАЩИТА ОТ ЗАВИСАНИЙ НА ANDROID 15 ===
+          # === 3. ЗАЩИТА ОТ ЗАВИСАНИЙ НА ANDROID 15 (FTRACE СОХРАНЁН ДЛЯ BPF) ===
           scripts/config --file out/.config -d NFC_ST21NFC
           scripts/config --file out/.config -d NFC_NQ
           scripts/config --file out/.config -d NFC
@@ -88,7 +99,7 @@ jobs:
           
           make O=out ARCH=arm64 HOSTCC=gcc olddefconfig
 
-      - name: Compile Kernel
+      - name: Compile Kernel (Max Optimization)
         run: |
           export CCACHE_DIR="$HOME/.ccache"
           make -j$(nproc --all) O=out \
@@ -104,7 +115,7 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            KCFLAGS="-Wno-error -Wno-unused-but-set-variable -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types"
+            KCFLAGS="-O3 -Wno-error -Wno-unused-but-set-variable -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types"
 
       - name: Package AnyKernel3 (Image.gz-dtb)
         run: |
@@ -125,7 +136,7 @@ jobs:
           
           cat << 'EOF' > AnyKernel3/anykernel.sh
           properties() { '
-          kernel.string=MaxFPS Kernel 4.19.157 spes/spesn
+          kernel.string=MaxBoost Kernel 4.19.157 (No-Sig) spes/spesn
           do.devicecheck=1
           do.modules=0
           do.systemless=0
@@ -149,12 +160,14 @@ jobs:
           EOF
           
           cd AnyKernel3
-          zip -r9 ../Kernel-4.19.157-MaxFPS.zip *
+          zip -r9 ../Kernel-4.19.157-MaxBoost.zip *
+          cd ..
+          unzip -t Kernel-4.19.157-MaxBoost.zip
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: maxfps-${{ github.run_number }}
-          name: MaxFPS Kernel 4.19.157 #${{ github.run_number }}
-          files: Kernel-4.19.157-MaxFPS.zip
+          tag_name: maxboost-${{ github.run_number }}
+          name: MaxBoost Kernel 4.19.157 #${{ github.run_number }}
+          files: Kernel-4.19.157-MaxBoost.zip
           
