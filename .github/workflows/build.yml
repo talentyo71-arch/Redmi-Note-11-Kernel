@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v14
+          key: kernel-spes-419157-v15
           max-size: 1G
 
       - name: Install Dependencies
@@ -59,6 +59,7 @@ jobs:
                       continue
                   out, skip, chg = [], False, False
                   is_kconfig = "Kconfig" in fn
+                  is_make = fn.startswith(("Makefile", "Kbuild"))
                   for line in lines:
                       s = line.strip()
                       if s.startswith("<<<<<<<"): chg = True; continue
@@ -69,6 +70,15 @@ jobs:
                           m = re.match(r"^source\s+\"([^\"]+)\"", s)
                           if m and not os.path.exists(m.group(1)): chg = True; continue
                       out.append(line)
+                  if is_make and chg:
+                      depth = 0
+                      for l in out:
+                          st = l.strip()
+                          if re.match(r"^(ifeq|ifneq|ifdef|ifndef)\b", st): depth += 1
+                          elif re.match(r"^endif\b", st): depth -= 1
+                      while depth > 0:
+                          out.append("\nendif\n")
+                          depth -= 1
                   if chg:
                       print("Cleaned:", path)
                       open(path, "w", encoding="utf-8").writelines(out)
