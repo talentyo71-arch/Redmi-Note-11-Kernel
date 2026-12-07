@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v20
+          key: kernel-spes-419157-v22
           max-size: 1G
 
       - name: Install Dependencies
@@ -97,24 +97,29 @@ jobs:
           rm -rf out && mkdir -p out
           if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then DEFCONFIG="vendor/spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes-perf_defconfig ]; then DEFCONFIG="spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes_defconfig ]; then DEFCONFIG="spes_defconfig"; elif [ -f arch/arm64/configs/vendor/spes_defconfig ]; then DEFCONFIG="vendor/spes_defconfig"; else DEFCONFIG=$(find arch/arm64/configs -type f -name "*spes*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
           if [ -z "$DEFCONFIG" ]; then DEFCONFIG=$(find arch/arm64/configs -type f -name "*bengal*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
+          echo "Using defconfig: $DEFCONFIG"
           test -n "$DEFCONFIG"
           export CCACHE_DIR="$HOME/.ccache"
-          MAKE_ARGS='O=out ARCH=arm64 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-'
+          MAKE_ARGS='O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-'
           eval make $MAKE_ARGS $DEFCONFIG
+          scripts/config --file out/.config -e ARM64 -e 64BIT
           scripts/config --file out/.config -e HZ_1000 -d HZ_250 -d HZ_300 -e CPU_FREQ_DEFAULT_GOV_SCHEDUTIL -e ZRAM -e CRYPTO_LZ4 -e ZSMALLOC -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG "bbr"
           scripts/config --file out/.config -e MODULES -e MODULE_UNLOAD -e MODULE_FORCE_LOAD -e MODULE_FORCE_UNLOAD -d MODULE_SIG -d MODULE_SIG_FORCE -d MODULE_SIG_ALL -d MODULE_SIG_SHA1 -d MODULE_SIG_SHA256 -d MODULE_SIG_SHA512 -d MODVERSIONS -d SYSTEM_TRUSTED_KEYRING -d SECURITY_LOCKDOWN_LSM -d SECURITY_LOADPIN
           scripts/config --file out/.config -e DEBUG_LIST -e KALLSYMS -e KALLSYMS_ALL -d ARM64_PAN -d ARM64_SW_TTBR0_PAN
-          scripts/config --file out/.config -d WERROR -d RELR -d LD_DEAD_CODE_DATA_ELIMINATION -d BPF_LSM -d COMPAT_VDSO -d NFC_ST21NFC -d NFC_NQ -d NFC -d LTO -d LTO_CLANG -d THINLTO -d CFI_CLANG -d SHADOW_CALL_STACK -d KUNIT -d KUNIT_ALL_TESTS -d DEBUG_INFO -d DEBUG_INFO_DWARF4 -d DEBUG_INFO_DWARF5 -d GDB_SCRIPTS
+          scripts/config --file out/.config -d ARM64_LSE_ATOMICS -d WERROR -d RELR -d LD_DEAD_CODE_DATA_ELIMINATION -d BPF_LSM -d COMPAT_VDSO -d NFC_ST21NFC -d NFC_NQ -d NFC -d LTO -d LTO_CLANG -d THINLTO -d CFI_CLANG -d SHADOW_CALL_STACK -d KUNIT -d KUNIT_ALL_TESTS -d DEBUG_INFO -d DEBUG_INFO_DWARF4 -d DEBUG_INFO_DWARF5 -d GDB_SCRIPTS
           eval make $MAKE_ARGS olddefconfig
           eval make $MAKE_ARGS syncconfig
-          grep -E "CONFIG_MODULES=|MODULE_SIG|CONFIG_DEBUG_LIST=|CONFIG_KALLSYMS_ALL=|CONFIG_TCP_CONG_BBR=|CONFIG_HZ_1000=" out/.config || true
+          grep -E "CONFIG_64BIT=|CONFIG_ARM64=|CONFIG_MODULES=|MODULE_SIG|CONFIG_DEBUG_LIST=|CONFIG_KALLSYMS_ALL=|CONFIG_TCP_CONG_BBR=|CONFIG_HZ_1000=" out/.config || true
 
       - name: Compile Kernel
         working-directory: kernel
         run: |
           export CCACHE_DIR="$HOME/.ccache"
+          set -o pipefail
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
+            LLVM=1 \
+            LLVM_IAS=1 \
             HOSTCC="ccache gcc" \
             CC="ccache clang" \
             LD=ld.lld \
@@ -126,7 +131,7 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            KCFLAGS="-Wno-error -ferror-limit=3"
+            KCFLAGS="-Wno-error -ferror-limit=3" 2>&1 | tee build.log || { echo "=== FIRST ERRORS ==="; grep -B 2 -A 4 "error:" build.log | head -n 30; exit 1; }
 
       - name: Pack AnyKernel3 Zip
         run: |
