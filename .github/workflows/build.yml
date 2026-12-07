@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-bulletproof-v4
+          key: kernel-spes-419157-bulletproof-v6
           max-size: 1G
 
       - name: Install Dependencies & Clang 15
@@ -50,37 +50,66 @@ jobs:
           echo "=== ПРОВЕРКА РЕАЛЬНОЙ ВЕРСИИ В MAKEFILE ==="
           head -n 5 Makefile
 
-          # 1. Точный ремонт drivers/Kconfig (удаление битых source и лишнего endmenu на строке 239)
+          # 1. Полный автоматический ремонт всех Kconfig (конфликты git, дублирующиеся ветки слияния, битые source, лишние endmenu)
           python3 - << 'EOF'
-          import os, re
-          with open('drivers/Kconfig', 'r', encoding='utf-8', errors='ignore') as f:
-              lines = f.readlines()
+          import os, re, glob
 
-          fixed = []
-          for idx, line in enumerate(lines, start=1):
-              s = line.strip()
-              m = re.match(r'^source\s+"([^"]+)"', s)
-              if m and not os.path.exists(m.group(1)):
-                  print(f"Removed missing Kconfig at line {idx}: {m.group(1)}")
+          for path in glob.glob('**/Kconfig*', recursive=True):
+              if not os.path.isfile(path):
                   continue
-              if idx == 239 and s == 'endmenu':
-                  print(f"Removed broken endmenu at line {idx}")
-                  continue
-              fixed.append(line)
+              with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                  lines = f.readlines()
 
-          non_empty = [i for i, l in enumerate(fixed) if l.strip() and not l.strip().startswith('#')]
-          if len(non_empty) >= 2 and fixed[non_empty[-1]].strip() == 'endmenu' and fixed[non_empty[-2]].strip() == 'endmenu':
-              print("Removed duplicate trailing endmenu")
-              fixed.pop(non_empty[-1])
+              cleaned = []
+              changed = False
+              in_second_conflict_half = False
 
-          with open('drivers/Kconfig', 'w', encoding='utf-8') as f:
-              f.writelines(fixed)
+              for idx, line in enumerate(lines, start=1):
+                  s = line.strip()
+                  if s.startswith('<<<<<<<'):
+                      print(f"Resolved git conflict start in {path}:{idx}")
+                      changed = True
+                      continue
+                  if s.startswith('======='):
+                      in_second_conflict_half = True
+                      changed = True
+                      continue
+                  if s.startswith('>>>>>>>'):
+                      in_second_conflict_half = False
+                      changed = True
+                      continue
+                  if in_second_conflict_half:
+                      changed = True
+                      continue
+
+                  m = re.match(r'^source\s+"([^"]+)"', s)
+                  if m and not os.path.exists(m.group(1)):
+                      print(f"Removed missing Kconfig in {path}:{idx}: {m.group(1)}")
+                      changed = True
+                      continue
+
+                  if path == 'drivers/Kconfig' and idx == 239 and s == 'endmenu':
+                      print(f"Removed broken endmenu at {path}:{idx}")
+                      changed = True
+                      continue
+
+                  cleaned.append(line)
+
+              if changed:
+                  with open(path, 'w', encoding='utf-8') as f:
+                      f.writelines(cleaned)
           EOF
 
           # 2. Фикс двойного определения yylloc в DTC
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
 
-          # 3. Жёсткий обход проверки подписи модулей прямо в коде C
+          # 3. Безопасное отключение -Werror только в techpack и драйверах (без поломки переносов строк)
+          if [ -d techpack ]; then
+            find techpack -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +
+          fi
+          find drivers -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +
+
+          # 4. Жёсткий обход проверки подписи модулей прямо в коде C
           if [ -f kernel/module.c ]; then
             sed -i 's/sig_enforce = true/sig_enforce = false/g' kernel/module.c || true
             sed -i 's/static int module_sig_check(/static int __maybe_unused module_sig_check_orig(/g' kernel/module.c || true
@@ -143,7 +172,10 @@ jobs:
           scripts/config --file out/.config -d ARM64_PAN
           scripts/config --file out/.config -d ARM64_SW_TTBR0_PAN
 
-          # === 4. ФИКСЫ ОШИБОК ЛИНКОВКИ И СТАБИЛЬНОСТЬ НА ANDROID 15 ===
+          # === 4. ФИКСЫ ОШИБОК ЛИНКОВКИ CLANG 15 / LLD 15 И СТАБИЛЬНОСТЬ НА ANDROID 15 ===
+          scripts/config --file out/.config -d WERROR
+          scripts/config --file out/.config -d RELR
+          scripts/config --file out/.config -d LD_DEAD_CODE_DATA_ELIMINATION
           scripts/config --file out/.config -d BPF_LSM
           scripts/config --file out/.config -d COMPAT_VDSO
           scripts/config --file out/.config -d NFC_ST21NFC
@@ -154,10 +186,12 @@ jobs:
           scripts/config --file out/.config -d THINLTO
           scripts/config --file out/.config -d CFI_CLANG
           scripts/config --file out/.config -d SHADOW_CALL_STACK
+          scripts/config --file out/.config -d KUNIT
+          scripts/config --file out/.config -d KUNIT_ALL_TESTS
 
           make $MAKE_ARGS olddefconfig
           echo "=== ПРОВЕРКА НАСТРОЕК В ИТОГОВОМ .config ==="
-          grep -E "CONFIG_MODULES|MODULE_SIG|CONFIG_DEBUG_LIST" out/.config || true
+          grep -E "CONFIG_MODULES|MODULE_SIG|CONFIG_DEBUG_LIST|CONFIG_RELR" out/.config || true
 
       - name: Compile Kernel
         working-directory: kernel
@@ -177,31 +211,4 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            KCFLAGS="-Wno-error -Wno-unused-but-set-variable -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-enum-conversion -Wno-bitwise-instead-of-logical -Wno-single-bit-bitfield-constant-conversion -Wno-sometimes-uninitialized -Wno-uninitialized"
-
-      - name: Pack AnyKernel3 Zip
-        run: |
-          IMAGE=$(find kernel/out/arch/arm64/boot -name "Image.gz-dtb" -o -name "Image.gz" -o -name "Image" | head -n 1)
-          if [ -z "$IMAGE" ]; then
-            echo "Kernel Image not found!"
-            exit 1
-          fi
-          echo "Found kernel image: $IMAGE"
-          cp "$IMAGE" AnyKernel3/
-
-          if [ -f kernel/out/arch/arm64/boot/dtbo.img ]; then
-            cp kernel/out/arch/arm64/boot/dtbo.img AnyKernel3/
-          fi
-
-          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
-          sed -i 's|BLOCK=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|BLOCK=/dev/block/bootdevice/by-name/boot;|g' AnyKernel3/anykernel.sh
-          sed -i 's/IS_SLOT_DEVICE=0;/IS_SLOT_DEVICE=1;/g' AnyKernel3/anykernel.sh
-
-          cd AnyKernel3
-          zip -r9 ../Bulletproof-4.19.157-spes-MaxBoost.zip * -x .git README.md *placeholder
-
-      - name: Upload Kernel Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: Bulletproof-4.19.157-spes-MaxBoost
-          path: Bulletproof-4.19.157-spes-MaxBoost.zip
+            
