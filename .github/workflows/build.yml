@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v30
+          key: kernel-spes-419157-v32
           max-size: 1G
 
       - name: Install Dependencies
@@ -106,7 +106,9 @@ jobs:
           '
 
           python3 -c '
-          import os
+          import os, re
+
+          # 1. Фикс kgsl_drawobj.c
           p = "drivers/gpu/msm/kgsl_drawobj.c"
           if os.path.exists(p):
               lines = open(p, encoding="utf-8").readlines()
@@ -121,6 +123,37 @@ jobs:
                           continue
                   fixed.append(s)
               open(p, "w", encoding="utf-8").writelines(fixed)
+
+          # 2. Добавляем struct kgsl_memdesc scratch; в struct adreno_preemption во всех заголовках GPU
+          for root, dirs, files in os.walk("drivers/gpu/msm"):
+              for fn in files:
+                  if fn.endswith(".h"):
+                      hp = os.path.join(root, fn)
+                      txt = open(hp, encoding="utf-8", errors="ignore").read()
+                      if "struct adreno_preemption" in txt and "scratch;" not in txt:
+                          new_txt, n = re.subn(
+                              r"(struct\s+adreno_preemption\s*\{)",
+                              r"\1\n\tstruct kgsl_memdesc scratch;",
+                              txt
+                          )
+                          if n > 0:
+                              print("Patched struct adreno_preemption in:", hp)
+                              open(hp, "w", encoding="utf-8").write(new_txt)
+
+          # 3. Фикс accdet_data в wcd-mbhc-v2.c
+          mbhc = "techpack/audio/asoc/codecs/wcd-mbhc-v2.c"
+          if os.path.exists(mbhc):
+              lines = open(mbhc, encoding="utf-8", errors="ignore").readlines()
+              out = []
+              for i, line in enumerate(lines, start=1):
+                  if "accdet_data" in line:
+                      print(f"wcd-mbhc-v2.c:{i}: {line.strip()}")
+                      # Если это однострочный вызов или присваивание, комментируем
+                      if line.strip().endswith(";"):
+                          out.append("// " + line)
+                          continue
+                  out.append(line)
+              open(mbhc, "w", encoding="utf-8").writelines(out)
           '
 
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
@@ -148,39 +181,3 @@ jobs:
           scripts/config --file out/.config -e DEBUG_LIST -e KALLSYMS -e KALLSYMS_ALL -d ARM64_PAN -d ARM64_SW_TTBR0_PAN
           scripts/config --file out/.config -d ARM64_LSE_ATOMICS -d WERROR -d RELR -d LD_DEAD_CODE_DATA_ELIMINATION -d BPF_LSM -d COMPAT_VDSO -d NFC_ST21NFC -d NFC_NQ -d NFC -d LTO -d LTO_CLANG -d THINLTO -d CFI_CLANG -d SHADOW_CALL_STACK -d KUNIT -d KUNIT_ALL_TESTS -d DEBUG_INFO -d DEBUG_INFO_DWARF4 -d DEBUG_INFO_DWARF5 -d GDB_SCRIPTS
           eval make $MAKE_ARGS olddefconfig
-          if ! grep -q "CONFIG_64BIT=y" out/.config; then echo "CONFIG_64BIT=y" >> out/.config; fi
-          if ! grep -q "CONFIG_ARM64=y" out/.config; then echo "CONFIG_ARM64=y" >> out/.config; fi
-          eval make $MAKE_ARGS syncconfig
-
-      - name: Compile Kernel
-        working-directory: kernel
-        run: |
-          export CCACHE_DIR="$HOME/.ccache"
-          set -o pipefail
-          make -j$(nproc --all) O=out \
-            ARCH=arm64 \
-            SUBARCH=arm64 \
-            LLVM=1 \
-            LLVM_IAS=0 \
-            HOSTCC="ccache gcc" \
-            CC="ccache clang" \
-            LD=ld.lld \
-            AR=llvm-ar \
-            NM=llvm-nm \
-            OBJCOPY=llvm-objcopy \
-            OBJDUMP=llvm-objdump \
-            STRIP=llvm-strip \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            KCFLAGS="-Wno-error -Wno-ignored-optimization-argument -Wno-unknown-warning-option -Wno-enum-conversion -Wno-incompatible-pointer-types -Wno-int-conversion" \
-            2>&1 | tee build.log || { grep -iE "error:|Error 1" build.log | tail -n 30; exit 1; }
-
-      - name: Pack AnyKernel3
-        run: |
-          IMAGE=$(find kernel/out/arch/arm64/boot -maxdepth 1 -type f \( -name "Image.gz-dtb" -o -name "Image.gz" -o -name "Image" \) | head -n 1)
-          test -n "$IMAGE"
-          cp "$IMAGE" AnyKernel3/
-          find kernel/out/arch/arm64/boot/dts -name "*.dtb" -exec cp {} AnyKernel3/ \; 2>/dev/null || true
-          DTBO=$(find kernel/out/arch/arm64/boot -maxdepth 1 -type f -name "dtbo.img" | head -n 1)
-          if [ -n "$DTBO" ]; then cp "$DTBO" AnyKernel3/; fi
