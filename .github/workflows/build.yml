@@ -16,6 +16,7 @@ jobs:
           repository: skena678/kernel_xiaomi_spes
           path: kernel
           depth: 1
+          submodules: recursive
 
       - name: Checkout AnyKernel3
         uses: actions/checkout@v4
@@ -27,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-bulletproof
+          key: kernel-spes-419157-bulletproof-v2
           max-size: 1G
 
       - name: Install Dependencies & Clang 15
@@ -49,10 +50,30 @@ jobs:
           echo "=== ПРОВЕРКА РЕАЛЬНОЙ ВЕРСИИ В MAKEFILE ==="
           head -n 5 Makefile
 
-          # 1. Фикс битого подмодуля rtl8821cu (если отсутствует папка)
-          if [ -f drivers/net/wireless/realtek/Kconfig ] && [ ! -f drivers/net/wireless/realtek/rtl8821cu/Kconfig ]; then
-            sed -i '/rtl8821cu/d' drivers/net/wireless/realtek/Kconfig
-          fi
+          # 1. Автоматический ремонт drivers/Kconfig (удаление битых source и лишних endmenu)
+          python3 - << 'EOF'
+          import os, re
+          with open('drivers/Kconfig', 'r', encoding='utf-8', errors='ignore') as f:
+              lines = f.readlines()
+          fixed = []
+          depth = 0
+          for line in lines:
+              s = line.strip()
+              m = re.match(r'^source\s+"([^"]+)"', s)
+              if m and not os.path.exists(m.group(1)):
+                  print("Removed missing Kconfig:", m.group(1))
+                  continue
+              if re.match(r'^(menu|if|choice)\b', s):
+                  depth += 1
+              elif re.match(r'^(endmenu|endif|endchoice)\b', s):
+                  if depth == 0:
+                      print("Removed orphan end statement:", s)
+                      continue
+                  depth -= 1
+              fixed.append(line)
+          with open('drivers/Kconfig', 'w', encoding='utf-8') as f:
+              f.writelines(fixed)
+          EOF
 
           # 2. Фикс двойного определения yylloc в DTC
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
@@ -195,18 +216,4 @@ jobs:
           . tools/ak3-core.sh;
 
           dump_boot;
-          write_boot;
-          EOF
-
-          cd AnyKernel3
-          zip -r9 ../Kernel-4.19.157-MaxBoost.zip *
-          cd ..
-          unzip -t Kernel-4.19.157-MaxBoost.zip
-
-      - name: Publish to GitHub Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: maxboost-157-${{ github.run_number }}
-          name: MaxBoost Kernel 4.19.157 #${{ github.run_number }}
-          files: Kernel-4.19.157-MaxBoost.zip
           
