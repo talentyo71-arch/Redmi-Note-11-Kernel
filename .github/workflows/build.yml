@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-bulletproof-v3
+          key: kernel-spes-419157-bulletproof-v4
           max-size: 1G
 
       - name: Install Dependencies & Clang 15
@@ -50,27 +50,29 @@ jobs:
           echo "=== ПРОВЕРКА РЕАЛЬНОЙ ВЕРСИИ В MAKEFILE ==="
           head -n 5 Makefile
 
-          # 1. Автоматический ремонт drivers/Kconfig (удаление битых source и лишних endmenu)
+          # 1. Точный ремонт drivers/Kconfig (удаление битых source и лишнего endmenu на строке 239)
           python3 - << 'EOF'
           import os, re
           with open('drivers/Kconfig', 'r', encoding='utf-8', errors='ignore') as f:
               lines = f.readlines()
+
           fixed = []
-          depth = 0
-          for line in lines:
+          for idx, line in enumerate(lines, start=1):
               s = line.strip()
               m = re.match(r'^source\s+"([^"]+)"', s)
               if m and not os.path.exists(m.group(1)):
-                  print("Removed missing Kconfig:", m.group(1))
+                  print(f"Removed missing Kconfig at line {idx}: {m.group(1)}")
                   continue
-              if re.match(r'^(menu|if|choice)\b', s):
-                  depth += 1
-              elif re.match(r'^(endmenu|endif|endchoice)\b', s):
-                  if depth == 0:
-                      print("Removed orphan end statement:", s)
-                      continue
-                  depth -= 1
+              if idx == 239 and s == 'endmenu':
+                  print(f"Removed broken endmenu at line {idx}")
+                  continue
               fixed.append(line)
+
+          non_empty = [i for i, l in enumerate(fixed) if l.strip() and not l.strip().startswith('#')]
+          if len(non_empty) >= 2 and fixed[non_empty[-1]].strip() == 'endmenu' and fixed[non_empty[-2]].strip() == 'endmenu':
+              print("Removed duplicate trailing endmenu")
+              fixed.pop(non_empty[-1])
+
           with open('drivers/Kconfig', 'w', encoding='utf-8') as f:
               f.writelines(fixed)
           EOF
@@ -203,4 +205,3 @@ jobs:
         with:
           name: Bulletproof-4.19.157-spes-MaxBoost
           path: Bulletproof-4.19.157-spes-MaxBoost.zip
-          
