@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v22
+          key: kernel-spes-419157-v24
           max-size: 1G
 
       - name: Install Dependencies
@@ -49,39 +49,40 @@ jobs:
         run: |
           python3 -c '
           import os, re
-          for root, dirs, files in os.walk("."):
-              if ".git" in dirs: dirs.remove(".git")
-              for fn in files:
-                  path = os.path.join(root, fn)
-                  try:
-                      lines = open(path, encoding="utf-8", errors="ignore").readlines()
-                  except Exception:
-                      continue
-                  out, skip, chg = [], False, False
-                  is_kconfig = "Kconfig" in fn
-                  is_make = fn.startswith(("Makefile", "Kbuild"))
-                  for line in lines:
-                      s = line.strip()
-                      if s.startswith("<<<<<<<"): chg = True; continue
-                      if s.startswith("======="): skip = True; chg = True; continue
-                      if s.startswith(">>>>>>>"): skip = False; chg = True; continue
-                      if skip: chg = True; continue
-                      if is_kconfig:
-                          m = re.match(r"^source\s+\"([^\"]+)\"", s)
-                          if m and not os.path.exists(m.group(1)): chg = True; continue
-                      out.append(line)
-                  if is_make and "techpack" in path:
-                      depth = 0
-                      for l in out:
-                          st = l.strip()
-                          if re.match(r"^(ifeq|ifneq|ifdef|ifndef)\b", st): depth += 1
-                          elif re.match(r"^endif\b", st): depth -= 1
-                      while depth > 0:
-                          out.append("\nendif\n")
-                          depth -= 1
-                          chg = True
-                  if chg:
-                      open(path, "w", encoding="utf-8").writelines(out)
+          for target in ["drivers", "techpack", "fs", "net", "security", "kernel"]:
+              if not os.path.exists(target): continue
+              for root, dirs, files in os.walk(target):
+                  for fn in files:
+                      path = os.path.join(root, fn)
+                      try:
+                          lines = open(path, encoding="utf-8", errors="ignore").readlines()
+                      except Exception:
+                          continue
+                      out, skip, chg = [], False, False
+                      is_kconfig = "Kconfig" in fn
+                      is_make = fn.startswith(("Makefile", "Kbuild"))
+                      for line in lines:
+                          s = line.strip()
+                          if s.startswith("<<<<<<<"): chg = True; continue
+                          if s.startswith("======="): skip = True; chg = True; continue
+                          if s.startswith(">>>>>>>"): skip = False; chg = True; continue
+                          if skip: chg = True; continue
+                          if is_kconfig:
+                              m = re.match(r"^source\s+\"([^\"]+)\"", s)
+                              if m and not os.path.exists(m.group(1)): chg = True; continue
+                          out.append(line)
+                      if is_make and "techpack" in path:
+                          depth = 0
+                          for l in out:
+                              st = l.strip()
+                              if re.match(r"^(ifeq|ifneq|ifdef|ifndef)\b", st): depth += 1
+                              elif re.match(r"^endif\b", st): depth -= 1
+                          while depth > 0:
+                              out.append("\nendif\n")
+                              depth -= 1
+                              chg = True
+                      if chg:
+                          open(path, "w", encoding="utf-8").writelines(out)
           '
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
           find . -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +
@@ -100,7 +101,7 @@ jobs:
           echo "Using defconfig: $DEFCONFIG"
           test -n "$DEFCONFIG"
           export CCACHE_DIR="$HOME/.ccache"
-          MAKE_ARGS='O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-'
+          MAKE_ARGS='O=out ARCH=arm64 SUBARCH=arm64 LLVM=1 LLVM_IAS=1 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-'
           eval make $MAKE_ARGS $DEFCONFIG
           scripts/config --file out/.config -e ARM64 -e 64BIT
           scripts/config --file out/.config -e HZ_1000 -d HZ_250 -d HZ_300 -e CPU_FREQ_DEFAULT_GOV_SCHEDUTIL -e ZRAM -e CRYPTO_LZ4 -e ZSMALLOC -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG "bbr"
@@ -108,6 +109,8 @@ jobs:
           scripts/config --file out/.config -e DEBUG_LIST -e KALLSYMS -e KALLSYMS_ALL -d ARM64_PAN -d ARM64_SW_TTBR0_PAN
           scripts/config --file out/.config -d ARM64_LSE_ATOMICS -d WERROR -d RELR -d LD_DEAD_CODE_DATA_ELIMINATION -d BPF_LSM -d COMPAT_VDSO -d NFC_ST21NFC -d NFC_NQ -d NFC -d LTO -d LTO_CLANG -d THINLTO -d CFI_CLANG -d SHADOW_CALL_STACK -d KUNIT -d KUNIT_ALL_TESTS -d DEBUG_INFO -d DEBUG_INFO_DWARF4 -d DEBUG_INFO_DWARF5 -d GDB_SCRIPTS
           eval make $MAKE_ARGS olddefconfig
+          if ! grep -q "CONFIG_64BIT=y" out/.config; then echo "CONFIG_64BIT=y" >> out/.config; fi
+          if ! grep -q "CONFIG_ARM64=y" out/.config; then echo "CONFIG_ARM64=y" >> out/.config; fi
           eval make $MAKE_ARGS syncconfig
           grep -E "CONFIG_64BIT=|CONFIG_ARM64=|CONFIG_MODULES=|MODULE_SIG|CONFIG_DEBUG_LIST=|CONFIG_KALLSYMS_ALL=|CONFIG_TCP_CONG_BBR=|CONFIG_HZ_1000=" out/.config || true
 
@@ -118,6 +121,7 @@ jobs:
           set -o pipefail
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
+            SUBARCH=arm64 \
             LLVM=1 \
             LLVM_IAS=1 \
             HOSTCC="ccache gcc" \
