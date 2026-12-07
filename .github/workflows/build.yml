@@ -1,4 +1,4 @@
-name: Build Neutrino/AKernel 4.19.157 MaxBoost (spes/spesn)
+name: Build Neutrino Kernel MaxBoost (spes/spesn)
 
 on:
   workflow_dispatch:
@@ -6,18 +6,13 @@ on:
 permissions:
   contents: write
 
-env:
-  # Репозиторий на настоящей базе 4.19.157 (ветка Neutrino/Murali для spes/spesn, Android 12-15)
-  # При желании можно заменить на https://github.com
-  KERNEL_REPO: https://github.com
-
 jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
-      - name: Clone Genuine 4.19.157 Kernel Source
+      - name: Clone Neutrino Kernel Source
         run: |
-          git clone --depth=1 "$KERNEL_REPO" kernel
+          git clone --depth=1 https://github.com kernel
           cd kernel
           git submodule update --init --recursive --depth=1 || true
           echo "=== ПРОВЕРКА РЕАЛЬНОЙ ВЕРСИИ В MAKEFILE ==="
@@ -33,21 +28,23 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-genuine
+          key: kernel-spes-neutrino-clang18
           max-size: 1G
 
-      - name: Install Dependencies & Clang
+      - name: Install Dependencies & AOSP Clang 18
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache curl flex git libncurses5-dev libssl-dev libxml2-utils python3 zip unzip clang llvm lld binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+          sudo apt-get install -y --no-install-recommends bc bison build-essential ccache curl flex git libncurses5-dev libssl-dev libxml2-utils python3 zip unzip wget tar zstd binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
+          
+          mkdir -p clang
+          wget -q https://googlesource.com -O clang.tar.gz
+          tar -xzf clang.tar.gz -C clang
+          rm -f clang.tar.gz
 
       - name: Apply Compiler Fixes & Bypass Module Signature
         working-directory: kernel
         run: |
-          # Фикс битого подмодуля rtl8821cu и лексера DTC для современного Clang/GCC
-          if [ -f drivers/net/wireless/realtek/Kconfig ] && [ ! -f drivers/net/wireless/realtek/rtl8821cu/Kconfig ]; then
-            sed -i '/rtl8821cu/d' drivers/net/wireless/realtek/Kconfig
-          fi
+          # Фикс лексера DTC и отключение -Werror во всех Makefile
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
           find . -name "Makefile*" -exec sed -i -E 's/(^|[[:space:]])-Werror([[:space:]]|$)/\1\2/g' {} +
 
@@ -61,7 +58,9 @@ jobs:
       - name: Configure MaxBoost & Driver Compatibility
         working-directory: kernel
         run: |
+          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
           mkdir -p out
+
           if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then
             DEFCONFIG="vendor/spes-perf_defconfig"
           elif [ -f arch/arm64/configs/spes-perf_defconfig ]; then
@@ -69,13 +68,13 @@ jobs:
           elif [ -f arch/arm64/configs/vendor/spes_defconfig ]; then
             DEFCONFIG="vendor/spes_defconfig"
           else
-            DEFCONFIG=$(find arch/arm64/configs -name "*spes*" | head -n 1 | sed 's|arch/arm64/configs/||')
+            DEFCONFIG=$(find arch/arm64/configs -name "*spes*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||')
           fi
           echo "Selected defconfig: $DEFCONFIG"
 
-          make O=out ARCH=arm64 HOSTCC=gcc $DEFCONFIG
+          make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 $DEFCONFIG
 
-          # === 1. ОПТИМИЗАЦИЯ, БУСТ И СЕТЬ (КАК В ТВОЁМ КОНФИГЕ) ===
+          # === 1. ОПТИМИЗАЦИЯ, БУСТ И СЕТЬ ===
           scripts/config --file out/.config -e HZ_1000
           scripts/config --file out/.config -d HZ_250
           scripts/config --file out/.config -d HZ_300
@@ -110,7 +109,7 @@ jobs:
           scripts/config --file out/.config -d ARM64_PAN
           scripts/config --file out/.config -d ARM64_SW_TTBR0_PAN
 
-          # === 4. СТАБИЛЬНОСТЬ НА ANDROID 15 БЕЗ СДВИГА СТРУКТУР ===
+          # === 4. СТАБИЛЬНОСТЬ НА ANDROID 15 БЕЗ ОШИБОК ЛИНКОВКИ ===
           scripts/config --file out/.config -d NFC_ST21NFC
           scripts/config --file out/.config -d NFC_NQ
           scripts/config --file out/.config -d NFC
@@ -120,24 +119,20 @@ jobs:
           scripts/config --file out/.config -d CFI_CLANG
           scripts/config --file out/.config -d SHADOW_CALL_STACK
 
-          make O=out ARCH=arm64 HOSTCC=gcc olddefconfig
+          make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 olddefconfig
           echo "=== ПРОВЕРКА НАСТРОЕК В ИТОГОВОМ .config ==="
           grep -E "CONFIG_MODULES|MODULE_SIG|CONFIG_DEBUG_LIST" out/.config || true
 
       - name: Compile Kernel
         working-directory: kernel
         run: |
+          export PATH="$GITHUB_WORKSPACE/clang/bin:$PATH"
           export CCACHE_DIR="$HOME/.ccache"
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
-            HOSTCC="ccache gcc" \
             CC="ccache clang" \
-            LD=ld.lld \
-            AR=llvm-ar \
-            NM=llvm-nm \
-            OBJCOPY=llvm-objcopy \
-            OBJDUMP=llvm-objdump \
-            STRIP=llvm-strip \
+            LLVM=1 \
+            LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
@@ -162,7 +157,7 @@ jobs:
 
           cat << 'EOF' > AnyKernel3/anykernel.sh
           properties() { '
-          kernel.string=Neutrino-AKernel 4.19.157 MaxBoost (No-Sig) spes/spesn
+          kernel.string=Neutrino Kernel MaxBoost (No-Sig) spes/spesn
           do.devicecheck=1
           do.modules=0
           do.systemless=0
@@ -186,13 +181,14 @@ jobs:
           EOF
 
           cd AnyKernel3
-          zip -r9 ../Kernel-4.19.157-Neutrino-MaxBoost.zip *
+          zip -r9 ../Kernel-Neutrino-MaxBoost.zip *
           cd ..
-          unzip -t Kernel-4.19.157-Neutrino-MaxBoost.zip
+          unzip -t Kernel-Neutrino-MaxBoost.zip
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: neutrino-157-${{ github.run_number }}
-          name: Neutrino MaxBoost 4.19.157 #${{ github.run_number }}
-          files: Kernel-4.19.157-Neutrino-MaxBoost.zip
+          tag_name: neutrino-${{ github.run_number }}
+          name: Neutrino MaxBoost #${{ github.run_number }}
+          files: Kernel-Neutrino-MaxBoost.zip
+          
