@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v12
+          key: kernel-spes-419157-v13
           max-size: 1G
 
       - name: Install Dependencies
@@ -78,7 +78,10 @@ jobs:
         run: |
           set -x
           rm -rf out && mkdir -p out
-          if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then DEFCONFIG="vendor/spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes-perf_defconfig ]; then DEFCONFIG="spes-perf_defconfig"; else DEFCONFIG="vendor/spes_defconfig"; fi
+          ls -la arch/arm64/configs/ arch/arm64/configs/vendor/ || true
+          if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then DEFCONFIG="vendor/spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes-perf_defconfig ]; then DEFCONFIG="spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes_defconfig ]; then DEFCONFIG="spes_defconfig"; elif [ -f arch/arm64/configs/vendor/spes_defconfig ]; then DEFCONFIG="vendor/spes_defconfig"; else DEFCONFIG=$(find arch/arm64/configs -type f -name "*spes*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
+          if [ -z "$DEFCONFIG" ]; then DEFCONFIG=$(find arch/arm64/configs -type f -name "*bengal*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
+          test -n "$DEFCONFIG"
           export CCACHE_DIR="$HOME/.ccache"
           MAKE_ARGS='O=out ARCH=arm64 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM_IAS=0 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-'
           eval make $MAKE_ARGS $DEFCONFIG
@@ -112,4 +115,3 @@ jobs:
         with:
           name: Bulletproof-4.19.157-spes-MaxBoost
           path: Bulletproof-4.19.157-spes-MaxBoost.zip
-          
