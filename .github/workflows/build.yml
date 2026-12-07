@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v25
+          key: kernel-spes-419157-v26
           max-size: 1G
 
       - name: Install Dependencies
@@ -49,7 +49,7 @@ jobs:
         run: |
           python3 -c '
           import os, re
-          for target in ["drivers", "techpack", "fs", "net", "security", "kernel"]:
+          for target in ["drivers", "techpack", "fs", "net", "security", "kernel", "include", "mm", "sound", "block"]:
               if not os.path.exists(target): continue
               for root, dirs, files in os.walk(target):
                   for fn in files:
@@ -58,18 +58,40 @@ jobs:
                           lines = open(path, encoding="utf-8", errors="ignore").readlines()
                       except Exception:
                           continue
-                      out, skip, chg = [], False, False
+                      out, chg = [], False
                       is_kconfig = "Kconfig" in fn
                       is_make = fn.startswith(("Makefile", "Kbuild"))
+                      # Для C/H файлов при git-конфликте берем НИЖНЮЮ (новую) ветку (между ======= и >>>>>>>)
+                      # Для Kconfig/Makefile берем ВЕРХНЮЮ ветку
+                      keep_bottom = not (is_kconfig or is_make)
+                      in_top = False
+                      in_bottom = False
                       for line in lines:
                           s = line.strip()
-                          if s.startswith("<<<<<<<"): chg = True; continue
-                          if s.startswith("======="): skip = True; chg = True; continue
-                          if s.startswith(">>>>>>>"): skip = False; chg = True; continue
-                          if skip: chg = True; continue
+                          if s.startswith("<<<<<<<"):
+                              in_top = True
+                              in_bottom = False
+                              chg = True
+                              continue
+                          if s.startswith("======="):
+                              in_top = False
+                              in_bottom = True
+                              chg = True
+                              continue
+                          if s.startswith(">>>>>>>"):
+                              in_top = False
+                              in_bottom = False
+                              chg = True
+                              continue
+                          if in_top and keep_bottom:
+                              continue
+                          if in_bottom and not keep_bottom:
+                              continue
                           if is_kconfig:
                               m = re.match(r"^source\s+\"([^\"]+)\"", s)
-                              if m and not os.path.exists(m.group(1)): chg = True; continue
+                              if m and not os.path.exists(m.group(1)):
+                                  chg = True
+                                  continue
                           out.append(line)
                       if is_make and "techpack" in path:
                           depth = 0
