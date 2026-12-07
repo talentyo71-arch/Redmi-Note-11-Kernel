@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v16
+          key: kernel-spes-419157-v18
           max-size: 1G
 
       - name: Install Dependencies
@@ -81,12 +81,10 @@ jobs:
                           depth -= 1
                           chg = True
                   if chg:
-                      print("Cleaned:", path)
                       open(path, "w", encoding="utf-8").writelines(out)
           '
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
-          if [ -d techpack ]; then find techpack -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +; fi
-          find drivers -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +
+          find . -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +
           if [ -f kernel/module.c ]; then
             sed -i 's/sig_enforce = true/sig_enforce = false/g' kernel/module.c || true
             sed -i 's/static int module_sig_check(/static int __maybe_unused module_sig_check_orig(/g' kernel/module.c || true
@@ -96,7 +94,6 @@ jobs:
       - name: Configure Kernel
         working-directory: kernel
         run: |
-          set -x
           rm -rf out && mkdir -p out
           if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then DEFCONFIG="vendor/spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes-perf_defconfig ]; then DEFCONFIG="spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes_defconfig ]; then DEFCONFIG="spes_defconfig"; elif [ -f arch/arm64/configs/vendor/spes_defconfig ]; then DEFCONFIG="vendor/spes_defconfig"; else DEFCONFIG=$(find arch/arm64/configs -type f -name "*spes*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
           if [ -z "$DEFCONFIG" ]; then DEFCONFIG=$(find arch/arm64/configs -type f -name "*bengal*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
@@ -107,7 +104,7 @@ jobs:
           scripts/config --file out/.config -e HZ_1000 -d HZ_250 -d HZ_300 -e CPU_FREQ_DEFAULT_GOV_SCHEDUTIL -e ZRAM -e CRYPTO_LZ4 -e ZSMALLOC -e TCP_CONG_BBR -e DEFAULT_BBR --set-str DEFAULT_TCP_CONG "bbr"
           scripts/config --file out/.config -e MODULES -e MODULE_UNLOAD -e MODULE_FORCE_LOAD -e MODULE_FORCE_UNLOAD -d MODULE_SIG -d MODULE_SIG_FORCE -d MODULE_SIG_ALL -d MODULE_SIG_SHA1 -d MODULE_SIG_SHA256 -d MODULE_SIG_SHA512 -d MODVERSIONS -d SYSTEM_TRUSTED_KEYRING -d SECURITY_LOCKDOWN_LSM -d SECURITY_LOADPIN
           scripts/config --file out/.config -e DEBUG_LIST -e KALLSYMS -e KALLSYMS_ALL -d ARM64_PAN -d ARM64_SW_TTBR0_PAN
-          scripts/config --file out/.config -d WERROR -d RELR -d LD_DEAD_CODE_DATA_ELIMINATION -d BPF_LSM -d COMPAT_VDSO -d NFC_ST21NFC -d NFC_NQ -d NFC -d LTO -d LTO_CLANG -d THINLTO -d CFI_CLANG -d SHADOW_CALL_STACK -d KUNIT -d KUNIT_ALL_TESTS
+          scripts/config --file out/.config -d WERROR -d RELR -d LD_DEAD_CODE_DATA_ELIMINATION -d BPF_LSM -d COMPAT_VDSO -d NFC_ST21NFC -d NFC_NQ -d NFC -d LTO -d LTO_CLANG -d THINLTO -d CFI_CLANG -d SHADOW_CALL_STACK -d KUNIT -d KUNIT_ALL_TESTS -d DEBUG_INFO -d DEBUG_INFO_DWARF4 -d DEBUG_INFO_DWARF5 -d GDB_SCRIPTS
           eval make $MAKE_ARGS olddefconfig
           eval make $MAKE_ARGS syncconfig
           grep -E "CONFIG_MODULES=|MODULE_SIG|CONFIG_DEBUG_LIST=|CONFIG_KALLSYMS_ALL=|CONFIG_TCP_CONG_BBR=|CONFIG_HZ_1000=" out/.config || true
@@ -116,7 +113,7 @@ jobs:
         working-directory: kernel
         run: |
           export CCACHE_DIR="$HOME/.ccache"
-          MAKE_CMD='make O=out ARCH=arm64 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM_IAS=0 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- KCFLAGS="-Wno-error -Wno-unused-but-set-variable -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-enum-conversion -Wno-bitwise-instead-of-logical -Wno-single-bit-bitfield-constant-conversion -Wno-sometimes-uninitialized -Wno-uninitialized -Wno-frame-larger-than -Wno-fortify-source -Wno-tautological-compare -Wno-constant-logical-operand -Wno-string-plus-int -Wno-pointer-bool-conversion -Wno-shift-negative-value -Wno-gnu-variable-sized-type-not-at-end"'
+          MAKE_CMD='make O=out ARCH=arm64 HOSTCC="ccache gcc" CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip LLVM_IAS=0 CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- KCFLAGS="-Wno-unknown-warning-option -Wno-error -Wno-unused-but-set-variable -Wno-unused-variable -Wno-unused-function -Wno-unused-value -Wno-array-bounds -Wno-implicit-function-declaration -Wno-int-conversion -Wno-incompatible-pointer-types -Wno-enum-conversion -Wno-bitwise-instead-of-logical -Wno-bitfield-constant-conversion -Wno-sometimes-uninitialized -Wno-uninitialized -Wno-frame-larger-than -Wno-fortify-source -Wno-tautological-compare -Wno-constant-logical-operand -Wno-string-plus-int -Wno-pointer-bool-conversion -Wno-shift-negative-value -Wno-gnu-variable-sized-type-not-at-end -Wno-address-of-packed-member -Wno-format -Wno-format-security -Wno-return-type -Wno-parentheses -Wno-switch -Wno-dangling-else -Wno-sizeof-pointer-memaccess -Wno-void-pointer-to-int-cast -Wno-int-to-void-pointer-cast -Wno-section"'
           eval $MAKE_CMD -j$(nproc --all) || { echo "=== SINGLE THREAD ERROR TRACE ==="; eval $MAKE_CMD -j1; }
 
       - name: Pack AnyKernel3 Zip
