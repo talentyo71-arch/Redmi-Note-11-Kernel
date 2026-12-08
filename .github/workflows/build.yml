@@ -110,8 +110,8 @@ jobs:
         working-directory: kernel
         run: |
           rm -rf out && mkdir -p out
-          DEFCONFIG="vendor/spes-perf_defconfig"
-          [ ! -f "arch/arm64/configs/$DEFCONFIG" ] && DEFCONFIG="spes-perf_defconfig"
+          DEFCONFIG=$(cd arch/arm64/configs && find . -type f \( -name "*spes*defconfig" -o -name "*bengal*defconfig" \) ! -name "*nethunter*" | sed 's|^\./||' | head -n 1)
+          echo "Using defconfig: $DEFCONFIG"
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           make O=out ARCH=arm64 "$DEFCONFIG"
           ./scripts/config --file out/.config -d MODULE_SIG -d MODULE_SIG_FORCE -d MODULE_SIG_ALL -e MODULES -e MODULE_UNLOAD -e MODULE_FORCE_UNLOAD
