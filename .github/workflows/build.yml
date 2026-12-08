@@ -35,14 +35,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bc bison build-essential ccache curl flex git libncurses5-dev libssl-dev libxml2-utils python3 zip unzip clang-15 lld-15 llvm-15 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
-          sudo ln -sf /usr/bin/clang-15 /usr/local/bin/clang
-          sudo ln -sf /usr/bin/clang++-15 /usr/local/bin/clang++
-          sudo ln -sf /usr/bin/ld.lld-15 /usr/local/bin/ld.lld
-          sudo ln -sf /usr/bin/llvm-ar-15 /usr/local/bin/llvm-ar
-          sudo ln -sf /usr/bin/llvm-nm-15 /usr/local/bin/llvm-nm
-          sudo ln -sf /usr/bin/llvm-objcopy-15 /usr/local/bin/llvm-objcopy
-          sudo ln -sf /usr/bin/llvm-objdump-15 /usr/local/bin/llvm-objdump
-          sudo ln -sf /usr/bin/llvm-strip-15 /usr/local/bin/llvm-strip
+          for t in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-strip; do sudo ln -sf /usr/bin/$t-15 /usr/local/bin/$t; done
 
       - name: Patch Source and Kconfig
         working-directory: kernel
@@ -51,113 +44,60 @@ jobs:
           import os, re
           for target in ["drivers", "techpack", "fs", "net", "security", "kernel", "include", "mm", "sound", "block"]:
               if not os.path.exists(target): continue
-              for root, dirs, files in os.walk(target):
+              for root, _, files in os.walk(target):
                   for fn in files:
                       path = os.path.join(root, fn)
-                      try:
-                          lines = open(path, encoding="utf-8", errors="ignore").readlines()
-                      except Exception:
-                          continue
+                      try: lines = open(path, encoding="utf-8", errors="ignore").readlines()
+                      except Exception: continue
                       out, chg = [], False
-                      is_kconfig = "Kconfig" in fn
-                      is_make = fn.startswith(("Makefile", "Kbuild"))
-                      keep_bottom = not (is_kconfig or is_make)
-                      in_top = False
-                      in_bottom = False
+                      is_k, is_m = "Kconfig" in fn, fn.startswith(("Makefile", "Kbuild"))
+                      keep_b, in_t, in_b = not (is_k or is_m), False, False
                       for line in lines:
                           s = line.strip()
-                          if s.startswith("<<<<<<<"):
-                              in_top = True
-                              in_bottom = False
-                              chg = True
-                              continue
-                          if s.startswith("======="):
-                              in_top = False
-                              in_bottom = True
-                              chg = True
-                              continue
-                          if s.startswith(">>>>>>>"):
-                              in_top = False
-                              in_bottom = False
-                              chg = True
-                              continue
-                          if in_top and keep_bottom:
-                              continue
-                          if in_bottom and not keep_bottom:
-                              continue
-                          if is_kconfig:
+                          if s.startswith("<<<<<<<"): in_t, in_b, chg = True, False, True; continue
+                          if s.startswith("======="): in_t, in_b, chg = False, True, True; continue
+                          if s.startswith(">>>>>>>"): in_t, in_b, chg = False, False, True; continue
+                          if (in_t and keep_b) or (in_b and not keep_b): continue
+                          if is_k:
                               m = re.match(r"^source\s+\"([^\"]+)\"", s)
-                              if m and not os.path.exists(m.group(1)):
-                                  chg = True
-                                  continue
+                              if m and not os.path.exists(m.group(1)): chg = True; continue
                           out.append(line)
-                      if is_make and "techpack" in path:
-                          depth = 0
-                          for l in out:
-                              st = l.strip()
-                              if re.match(r"^(ifeq|ifneq|ifdef|ifndef)\b", st): depth += 1
-                              elif re.match(r"^endif\b", st): depth -= 1
-                          while depth > 0:
-                              out.append("\nendif\n")
-                              depth -= 1
-                              chg = True
-                      if chg:
-                          open(path, "w", encoding="utf-8").writelines(out)
-          '
-          - name: Patch Drivers
-                working-directory: kernel
-                run: |
-          python3 -c '
-          import os, re
+                      if is_m and "techpack" in path:
+                          d = sum(1 if re.match(r"^(ifeq|ifneq|ifdef|ifndef)\b", l.strip()) else -1 if re.match(r"^endif\b", l.strip()) else 0 for l in out)
+                          while d > 0: out.append("\nendif\n"); d -= 1; chg = True
+                      if chg: open(path, "w", encoding="utf-8").writelines(out)
 
           p = "drivers/gpu/msm/kgsl_drawobj.c"
           if os.path.exists(p):
-              lines = open(p, encoding="utf-8").readlines()
-              fixed = []
-              seen_drawobj_696 = False
+              lines, fixed, seen = open(p, encoding="utf-8").readlines(), [], False
               for idx, line in enumerate(lines, start=1):
                   s = line.replace("drawobj_sync_fence_func, event, priv);", "drawobj_sync_fence_func, priv);")
                   if "struct kgsl_drawobj *drawobj = DRAWOBJ(syncobj);" in s:
-                      if 685 <= idx <= 705:
-                          seen_drawobj_696 = True
-                      elif seen_drawobj_696 and 715 <= idx <= 745:
-                          continue
+                      if 685 <= idx <= 705: seen = True
+                      elif seen and 715 <= idx <= 745: continue
                   fixed.append(s)
               open(p, "w", encoding="utf-8").writelines(fixed)
 
-          for root, dirs, files in os.walk("drivers/gpu/msm"):
+          for root, _, files in os.walk("drivers/gpu/msm"):
               for fn in files:
                   if fn.endswith(".h"):
                       hp = os.path.join(root, fn)
                       txt = open(hp, encoding="utf-8", errors="ignore").read()
                       if "struct adreno_preemption" in txt and "scratch;" not in txt:
-                          new_txt, n = re.subn(
-                              r"(struct\s+adreno_preemption\s*\{)",
-                              r"\1\n\tstruct kgsl_memdesc scratch;",
-                              txt
-                          )
-                          if n > 0:
-                              open(hp, "w", encoding="utf-8").write(new_txt)
+                          nt, n = re.subn(r"(struct\s+adreno_preemption\s*\{)", r"\1\n\tstruct kgsl_memdesc scratch;", txt)
+                          if n > 0: open(hp, "w", encoding="utf-8").write(nt)
 
           mbhc = "techpack/audio/asoc/codecs/wcd-mbhc-v2.c"
           if os.path.exists(mbhc):
               lines = open(mbhc, encoding="utf-8", errors="ignore").readlines()
-              out = []
-              for i, line in enumerate(lines, start=1):
-                  if "accdet_data" in line and line.strip().endswith(";"):
-                      out.append("// " + line)
-                      continue
-                  out.append(line)
-              open(mbhc, "w", encoding="utf-8").writelines(out)
+              open(mbhc, "w", encoding="utf-8").writelines(["// " + l if ("accdet_data" in l and l.strip().endswith(";")) else l for l in lines])
 
           pil = "drivers/soc/qcom/subsys-pil-tz.c"
           if os.path.exists(pil):
-              txt = open(pil, encoding="utf-8", errors="ignore").read()
-              txt = txt.replace("last_modem_sfr_reason", "last_ssr_reason")
+              txt = open(pil, encoding="utf-8", errors="ignore").read().replace("last_modem_sfr_reason", "last_ssr_reason")
               txt = re.sub(r"if\s*\(strnstr\(last_ssr_reason,\s*STR_NV_SIGNATURE_DESTROYED[\s\S]*?\}\n", "", txt)
               open(pil, "w", encoding="utf-8").write(txt)
           '
-
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
           find . -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +
           if [ -f kernel/module.c ]; then
@@ -171,8 +111,7 @@ jobs:
         run: |
           rm -rf out && mkdir -p out
           DEFCONFIG="vendor/spes-perf_defconfig"
-          if [ ! -f "arch/arm64/configs/$DEFCONFIG" ]; then DEFCONFIG="spes-perf_defconfig"; fi
-          echo "Using defconfig: $DEFCONFIG"
+          [ ! -f "arch/arm64/configs/$DEFCONFIG" ] && DEFCONFIG="spes-perf_defconfig"
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           make O=out ARCH=arm64 "$DEFCONFIG"
           ./scripts/config --file out/.config -d MODULE_SIG -d MODULE_SIG_FORCE -d MODULE_SIG_ALL -e MODULES -e MODULE_UNLOAD -e MODULE_FORCE_UNLOAD
@@ -201,5 +140,3 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: "Bulletproof 4.19.157 MaxBoost #${{ github.run_number }}"
           files: ${{ env.OUT_ZIP }}
-          
-          
