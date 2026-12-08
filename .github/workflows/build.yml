@@ -104,7 +104,7 @@ jobs:
                       if chg:
                           open(path, "w", encoding="utf-8").writelines(out)
           '
-                - name: Patch Drivers
+          - name: Patch Drivers
                 working-directory: kernel
                 run: |
           python3 -c '
