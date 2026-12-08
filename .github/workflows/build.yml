@@ -114,7 +114,7 @@ jobs:
           echo "Using defconfig: $DEFCONFIG"
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           make O=out ARCH=arm64 "$DEFCONFIG"
-          ./scripts/config --file out/.config -d MODULE_SIG -d MODULE_SIG_FORCE -d MODULE_SIG_ALL -e MODULES -e MODULE_UNLOAD -e MODULE_FORCE_UNLOAD
+          ./scripts/config --file out/.config -d MODULE_SIG -d MODULE_SIG_FORCE -d MODULE_SIG_ALL -d RANDOMIZE_BASE -e MODULES -e MODULE_UNLOAD -e MODULE_FORCE_UNLOAD
           make O=out ARCH=arm64 olddefconfig
           make -j$(nproc) O=out ARCH=arm64 CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- KCFLAGS="-Wno-unknown-warning-option -Wno-ignored-optimization-argument"
 
