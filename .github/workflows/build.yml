@@ -104,7 +104,9 @@ jobs:
                       if chg:
                           open(path, "w", encoding="utf-8").writelines(out)
           '
-
+                - name: Patch Drivers
+                working-directory: kernel
+                run: |
           python3 -c '
           import os, re
 
@@ -135,7 +137,6 @@ jobs:
                               txt
                           )
                           if n > 0:
-                              print("Patched struct adreno_preemption in:", hp)
                               open(hp, "w", encoding="utf-8").write(new_txt)
 
           mbhc = "techpack/audio/asoc/codecs/wcd-mbhc-v2.c"
@@ -143,11 +144,9 @@ jobs:
               lines = open(mbhc, encoding="utf-8", errors="ignore").readlines()
               out = []
               for i, line in enumerate(lines, start=1):
-                  if "accdet_data" in line:
-                      print(f"wcd-mbhc-v2.c:{i}: {line.strip()}")
-                      if line.strip().endswith(";"):
-                          out.append("// " + line)
-                          continue
+                  if "accdet_data" in line and line.strip().endswith(";"):
+                      out.append("// " + line)
+                      continue
                   out.append(line)
               open(mbhc, "w", encoding="utf-8").writelines(out)
 
@@ -167,39 +166,18 @@ jobs:
             sed -i '/module_sig_check_orig(/i static int module_sig_check(struct load_info *info, int flags) { return 0; }' kernel/module.c || true
           fi
 
-      - name: Configure Kernel
+      - name: Configure and Build Kernel
         working-directory: kernel
         run: |
           rm -rf out && mkdir -p out
-          if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then DEFCONFIG="vendor/spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes-perf_defconfig ]; then DEFCONFIG="spes-perf_defconfig"; elif [ -f arch/arm64/configs/spes_defconfig ]; then DEFCONFIG="spes_defconfig"; elif [ -f arch/arm64/configs/vendor/spes_defconfig ]; then DEFCONFIG="vendor/spes_defconfig"; else DEFCONFIG=$(find arch/arm64/configs -type f -name "*spes*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
-          if [ -z "$DEFCONFIG" ]; then DEFCONFIG=$(find arch/arm64/configs -type f -name "*bengal*" | grep -v "nethunter" | head -n 1 | sed 's|arch/arm64/configs/||'); fi
+          DEFCONFIG="vendor/spes-perf_defconfig"
+          if [ ! -f "arch/arm64/configs/$DEFCONFIG" ]; then DEFCONFIG="spes-perf_defconfig"; fi
           echo "Using defconfig: $DEFCONFIG"
-          test -n "$DEFCONFIG"
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           make O=out ARCH=arm64 "$DEFCONFIG"
-          ./scripts/config --file out/.config \
-            -d MODULE_SIG \
-            -d MODULE_SIG_FORCE \
-            -d MODULE_SIG_ALL \
-            -e MODULES \
-            -e MODULE_UNLOAD \
-            -e MODULE_FORCE_UNLOAD
-          make O=out ARCH=arm64 olddefconfig - name: Build Kernel
-          working-directory: kernel
-          run: |
-          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
-          make -j$(nproc) O=out \
-            ARCH=arm64 \
-            CC="ccache clang" \
-            LD=ld.lld \
-            AR=llvm-ar \
-            NM=llvm-nm \
-            OBJCOPY=llvm-objcopy \
-            OBJDUMP=llvm-objdump \
-            STRIP=llvm-strip \
-            CLANG_TRIPLE=aarch64-linux-gnu- \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+          ./scripts/config --file out/.config -d MODULE_SIG -d MODULE_SIG_FORCE -d MODULE_SIG_ALL -e MODULES -e MODULE_UNLOAD -e MODULE_FORCE_UNLOAD
+          make O=out ARCH=arm64 olddefconfig
+          make -j$(nproc) O=out ARCH=arm64 CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi-
 
       - name: Package AnyKernel3
         run: |
