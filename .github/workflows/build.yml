@@ -1,4 +1,4 @@
-name: Build Bulletproof 4.19.157 MaxBoost Kernel
+name: Build Custom Kernel for Spes
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ jobs:
       - name: Checkout Kernel Source
         uses: actions/checkout@v4
         with:
-          repository: skena678/kernel_xiaomi_spes
+          repository: talentyo71-arch/Redmi-Note-11-Kernel
           path: kernel
           depth: 1
           submodules: recursive
@@ -28,7 +28,7 @@ jobs:
       - name: Setup ccache
         uses: hendrikmuhs/ccache-action@v1.2
         with:
-          key: kernel-spes-419157-v32
+          key: kernel-spes-fixed-v1
           max-size: 1G
 
       - name: Install Dependencies
@@ -37,98 +37,111 @@ jobs:
           sudo apt-get install -y --no-install-recommends bc bison build-essential ccache curl flex git libncurses5-dev libssl-dev libxml2-utils python3 zip unzip clang-15 lld-15 llvm-15 binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi
           for t in clang clang++ ld.lld llvm-ar llvm-nm llvm-objcopy llvm-objdump llvm-strip; do sudo ln -sf /usr/bin/$t-15 /usr/local/bin/$t; done
 
-      - name: Patch Source and Kconfig
+      - name: Fix Build Warnings and Module Sig
         working-directory: kernel
         run: |
-          python3 -c '
-          import os, re
-          for target in ["drivers", "techpack", "fs", "net", "security", "kernel", "include", "mm", "sound", "block"]:
-              if not os.path.exists(target): continue
-              for root, _, files in os.walk(target):
-                  for fn in files:
-                      path = os.path.join(root, fn)
-                      try: lines = open(path, encoding="utf-8", errors="ignore").readlines()
-                      except Exception: continue
-                      out, chg = [], False
-                      is_k, is_m = "Kconfig" in fn, fn.startswith(("Makefile", "Kbuild"))
-                      keep_b, in_t, in_b = not (is_k or is_m), False, False
-                      for line in lines:
-                          s = line.strip()
-                          if s.startswith("<<<<<<<"): in_t, in_b, chg = True, False, True; continue
-                          if s.startswith("======="): in_t, in_b, chg = False, True, True; continue
-                          if s.startswith(">>>>>>>"): in_t, in_b, chg = False, False, True; continue
-                          if (in_t and keep_b) or (in_b and not keep_b): continue
-                          if is_k:
-                              m = re.match(r"^source\s+\"([^\"]+)\"", s)
-                              if m and not os.path.exists(m.group(1)): chg = True; continue
-                          out.append(line)
-                      if is_m and "techpack" in path:
-                          d = sum(1 if re.match(r"^(ifeq|ifneq|ifdef|ifndef)\b", l.strip()) else -1 if re.match(r"^endif\b", l.strip()) else 0 for l in out)
-                          while d > 0: out.append("\nendif\n"); d -= 1; chg = True
-                      if chg: open(path, "w", encoding="utf-8").writelines(out)
-
-          p = "drivers/gpu/msm/kgsl_drawobj.c"
-          if os.path.exists(p):
-              lines, fixed, seen = open(p, encoding="utf-8").readlines(), [], False
-              for idx, line in enumerate(lines, start=1):
-                  s = line.replace("drawobj_sync_fence_func, event, priv);", "drawobj_sync_fence_func, priv);")
-                  if "struct kgsl_drawobj *drawobj = DRAWOBJ(syncobj);" in s:
-                      if 685 <= idx <= 705: seen = True
-                      elif seen and 715 <= idx <= 745: continue
-                  fixed.append(s)
-              open(p, "w", encoding="utf-8").writelines(fixed)
-
-          for root, _, files in os.walk("drivers/gpu/msm"):
-              for fn in files:
-                  if fn.endswith(".h"):
-                      hp = os.path.join(root, fn)
-                      txt = open(hp, encoding="utf-8", errors="ignore").read()
-                      if "struct adreno_preemption" in txt and "scratch;" not in txt:
-                          nt, n = re.subn(r"(struct\s+adreno_preemption\s*\{)", r"\1\n\tstruct kgsl_memdesc scratch;", txt)
-                          if n > 0: open(hp, "w", encoding="utf-8").write(nt)
-
-          mbhc = "techpack/audio/asoc/codecs/wcd-mbhc-v2.c"
-          if os.path.exists(mbhc):
-              lines = open(mbhc, encoding="utf-8", errors="ignore").readlines()
-              open(mbhc, "w", encoding="utf-8").writelines(["// " + l if ("accdet_data" in l and l.strip().endswith(";")) else l for l in lines])
-
-          pil = "drivers/soc/qcom/subsys-pil-tz.c"
-          if os.path.exists(pil):
-              txt = open(pil, encoding="utf-8", errors="ignore").read().replace("last_modem_sfr_reason", "last_ssr_reason")
-              txt = re.sub(r"if\s*\(strnstr\(last_ssr_reason,\s*STR_NV_SIGNATURE_DESTROYED[\s\S]*?\}\n", "", txt)
-              open(pil, "w", encoding="utf-8").write(txt)
-          '
           find scripts/dtc -name "dtc-lexer*" -exec sed -i 's/^YYLTYPE yylloc;/extern YYLTYPE yylloc;/g' {} +
           find . -type f \( -name "Makefile*" -o -name "Kbuild*" \) -exec sed -i 's/-Werror\b/-Wno-error/g' {} +
           if [ -f kernel/module.c ]; then
             sed -i 's/sig_enforce = true/sig_enforce = false/g' kernel/module.c || true
-            sed -i 's/static int module_sig_check(/static int __maybe_unused module_sig_check_orig(/g' kernel/module.c || true
-            sed -i '/module_sig_check_orig(/i static int module_sig_check(struct load_info *info, int flags) { return 0; }' kernel/module.c || true
           fi
 
       - name: Configure and Build Kernel
         working-directory: kernel
         run: |
           rm -rf out && mkdir -p out
-          DEFCONFIG=$(cd arch/arm64/configs && find . -type f \( -name "*spes*defconfig" -o -name "*bengal*defconfig" \) ! -name "*nethunter*" | sed 's|^\./||' | head -n 1)
-          echo "Using defconfig: $DEFCONFIG"
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
-          make O=out ARCH=arm64 "$DEFCONFIG"
-          ./scripts/config --file out/.config -d MODULE_SIG -d MODULE_SIG_FORCE -d MODULE_SIG_ALL -d RANDOMIZE_BASE -e MODULES -e MODULE_UNLOAD -e MODULE_FORCE_UNLOAD
+
+          if [ -f arch/arm64/configs/vendor/spes-perf_defconfig ]; then
+            make O=out ARCH=arm64 vendor/spes-perf_defconfig
+          elif [ -f arch/arm64/configs/spes-perf_defconfig ]; then
+            make O=out ARCH=arm64 spes-perf_defconfig
+          elif [ -f arch/arm64/configs/spes_defconfig ]; then
+            make O=out ARCH=arm64 spes_defconfig
+          elif [ -f arch/arm64/configs/vendor/bengal-perf_defconfig ] && [ -f arch/arm64/configs/vendor/xiaomi/spes.config ]; then
+            make O=out ARCH=arm64 vendor/bengal-perf_defconfig vendor/xiaomi/spes.config
+          else
+            DEFCONFIG=$(cd arch/arm64/configs && find . -type f -name "*spes*defconfig" ! -name "*nethunter*" | sed 's|^\./||' | head -n 1)
+            echo "Fallback defconfig: $DEFCONFIG"
+            make O=out ARCH=arm64 "$DEFCONFIG"
+          fi
+
+          ./scripts/config --file out/.config \
+            -d MODULE_SIG \
+            -d MODULE_SIG_FORCE \
+            -d MODULE_SIG_ALL \
+            -e MODULES \
+            -e MODULE_UNLOAD \
+            -e MODULE_FORCE_UNLOAD
+
           make O=out ARCH=arm64 olddefconfig
-          make -j$(nproc) O=out ARCH=arm64 CC="ccache clang" LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy OBJDUMP=llvm-objdump STRIP=llvm-strip CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- KCFLAGS="-Wno-unknown-warning-option -Wno-ignored-optimization-argument"
+
+          make -j$(nproc) O=out ARCH=arm64 \
+            CC="ccache clang" \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            KCFLAGS="-Wno-unknown-warning-option -Wno-ignored-optimization-argument"
 
       - name: Package AnyKernel3
         run: |
-          IMAGE=$(find kernel/out/arch/arm64/boot -name "Image.gz-dtb" -o -name "Image.gz" -o -name "Image" | head -n 1)
-          test -n "$IMAGE"
-          cp "$IMAGE" AnyKernel3/
-          find kernel/out/arch/arm64/boot -name "*.dtb" -exec cp {} AnyKernel3/ \; || true
-          find kernel/out/arch/arm64/boot -name "dtbo.img" -exec cp {} AnyKernel3/ \; || true
-          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
-          sed -i 's|BLOCK=/dev/block/bootdevice/by-name/boot;|BLOCK=auto;|g' AnyKernel3/anykernel.sh
-          sed -i 's/IS_SLOT_DEVICE=0;/IS_SLOT_DEVICE=1;/g' AnyKernel3/anykernel.sh
-          ZIP_NAME="Bulletproof-4.19.157-MaxBoost-spes-${{ github.run_number }}.zip"
+          if [ -f kernel/out/arch/arm64/boot/Image.gz-dtb ]; then
+            cp kernel/out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
+          elif [ -f kernel/out/arch/arm64/boot/Image.gz ]; then
+            cp kernel/out/arch/arm64/boot/Image.gz AnyKernel3/
+            if ls kernel/out/arch/arm64/boot/dts/qcom/*.dtb 1> /dev/null 2>&1; then
+              cat kernel/out/arch/arm64/boot/dts/qcom/*.dtb > AnyKernel3/dtb
+            fi
+          elif [ -f kernel/out/arch/arm64/boot/Image ]; then
+            gzip -9 -c kernel/out/arch/arm64/boot/Image > AnyKernel3/Image.gz
+            if ls kernel/out/arch/arm64/boot/dts/qcom/*.dtb 1> /dev/null 2>&1; then
+              cat kernel/out/arch/arm64/boot/dts/qcom/*.dtb > AnyKernel3/dtb
+            fi
+          else
+            echo "Kernel image not found!"
+            exit 1
+          fi
+
+          if [ -f kernel/out/arch/arm64/boot/dtbo.img ]; then
+            cp kernel/out/arch/arm64/boot/dtbo.img AnyKernel3/
+          fi
+
+          cat << 'EOF' > AnyKernel3/anykernel.sh
+          ### AnyKernel3 Ramdisk Mod Script
+          properties() { '
+          kernel.string=Neutrino-Fixed for spes
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=spes
+          device.name2=spesn
+          '; }
+
+          boot_attributes() {
+          set_perm_recursive 0 0 755 644 $RAMDISK/*;
+          set_perm_recursive 0 0 750 750 $RAMDISK/init* $RAMDISK/sbin;
+          }
+
+          BLOCK=/dev/block/bootdevice/by-name/boot;
+          IS_SLOT_DEVICE=1;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+
+          . tools/ak3-core.sh;
+
+          split_boot;
+          flash_boot;
+          EOF
+
+          ZIP_NAME="Neutrino-Fixed-spes-${{ github.run_number }}.zip"
           cd AnyKernel3
           zip -r9 "$GITHUB_WORKSPACE/$ZIP_NAME" * -x .git README.md *placeholder
           echo "OUT_ZIP=$GITHUB_WORKSPACE/$ZIP_NAME" >> $GITHUB_ENV
@@ -138,5 +151,5 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: build-${{ github.run_number }}
-          name: "Bulletproof 4.19.157 MaxBoost #${{ github.run_number }}"
+          name: "Neutrino Fixed spes #${{ github.run_number }}"
           files: ${{ env.OUT_ZIP }}
